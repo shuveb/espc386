@@ -26,6 +26,7 @@ git -C ~/esp/esp-idf-v6.0.3 apply "$PWD"/patches/esp-idf/*.patch
 (cd tiny386/esp && idf.py -DBOARD=olimexp4pc build)
 
 # Build the 16 MB image (firmware + BIOS + FreeDOS) and flash it over USB-C.
+dos/build-hd.sh                                   # drive C: with benchmarks (downloads them)
 dos/build-image.sh
 dos/flash.sh                                      # optional argument: serial port
 ```

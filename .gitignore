@@ -3,3 +3,5 @@
 dos/out/
 # Re-downloadable, see dos/SOURCES.md
 dos/downloads/
+# Built by dos/build-hd.sh from downloaded third-party archives
+dos/storage_root/hd.img

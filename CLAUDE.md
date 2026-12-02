@@ -13,7 +13,8 @@ Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.
 - `dos/` — everything needed to flash a bootable system:
   - `bios/` — `bios.bin`, `vgabios.bin` from tiny386's release.
   - `storage_root/` — content of the `storage` FAT partition (ini + `freedos.img`).
-  - `floppy/` — the `FDCONFIG.SYS`/`FDAUTO.BAT` that were put into `freedos.img`.
+  - `floppy/` — `FDCONFIG.SYS`/`FDAUTO.BAT` for the floppy and package checksums;
+    `build-floppy.sh` builds `storage_root/freedos.img` from them.
   - `build-image.sh` → `out/` (generated, ignored); `flash.sh` flashes it.
   - `downloads/` (ignored) — original archives; URLs and checksums in `SOURCES.md`.
 - `patches/esp-idf/` — changes applied to the IDF tree on top of tiny386's own IDF patch.
@@ -36,19 +37,19 @@ Update this table whenever any of these moves.
 
 ### Taking a newer tiny386
 
-The port is one commit on branch `olimexp4pc` on top of the commit above: fetch upstream,
+The port is a few commits on branch `olimexp4pc` on top of the commit above: fetch upstream,
 rebase onto its `master`, force-push the branch to the fork, and commit the new submodule
 pointer in this repo. See
 what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/sdkconfig.olimexp4pc`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`.
 
 Upstream files the port edits (re-check these after a pull):
 
-- `esp/main/CMakeLists.txt` — two extra source files.
+- `esp/main/CMakeLists.txt` — two extra source files and the `USE_FAST` option.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
@@ -58,7 +59,7 @@ Upstream files the port edits (re-check these after a pull):
 Things to check when upstream moves:
 
 - `esp/sdkconfig.olimexp4pc` started as a copy of `sdkconfig.jc4880p443` with ESP-Hosted
-  disabled and USB hub support added. If upstream changes the jc4880p443 config, carry the
+  disabled, USB hub support added and the partition table file changed. If upstream changes the jc4880p443 config, carry the
   relevant changes over.
 - `redraw()` / `NN` in `esp/main/esp_main.c`: the HDMI driver depends on its slice scheme.
 - `esp/esp-idf-6.0.patch`: if it changed, the IDF tree needs the new version. Revert the
@@ -97,6 +98,14 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
 ```
 
 - `-DBOARD=` is required on every invocation; the default is an ESP32-S3 board.
+- The CPU core is chosen with `-DUSE_FAST=`: `pd` = tiny386's fast path with
+  pre-decoding (`fast/fast.c`), `y` = fast path only, `n` = plain interpreter (`i386.c`).
+  The port added this option to `esp/main/CMakeLists.txt`; it defaults to `pd` for
+  `olimexp4pc` and `n` for other boards, and CMake caches it per build directory.
+  Pre-decoding takes about 3 MB of the emulator's PSRAM pool, which is why
+  `PSRAM_ALLOC_LEN` is 24 MB (with 20 MB it aborts at boot with "psram error").
+  Landmark 6.00 on the board, `n` → `pd`: CPU 27.91 → 66.39 MHz AT, FPU 74.69 → 57.63 MHz,
+  video 5461 → 5783 chr/ms.
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
@@ -108,20 +117,32 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
 - Full system (firmware + BIOS + DOS): `dos/build-image.sh` then `dos/flash.sh`. Rerun
   `build-image.sh` after every firmware rebuild or change to `dos/storage_root/`; it
   writes `dos/out/tiny386-olimexp4pc-freedos.bin` (offsets: 0x2000 bootloader, 0x8000
-  partition table, 0x10000 app, 0x1d0000 `bios.bin`, 0x1f0000 `vgabios.bin`, 0x600000
+  partition table, 0x10000 app, 0x1d0000 `bios.bin`, 0x1f0000 `vgabios.bin`, 0x200000
   `storage.bin`).
 
 ## Flash boot
 
-With no SD card the firmware mounts the 10 MB `storage` FAT partition at `/spiflash` and
+With no SD card the firmware mounts the 14 MB `storage` FAT partition at `/spiflash` and
 reads `tiny386.ini` from it. In the ini, a path starting with `/` is a file; a bare name
 (`bios.bin`) is read from the flash partition of that name.
 
 - `dos/storage_root/` is the content of that partition (ini + `freedos.img`);
   `build-image.sh` packs it with `wl_fatfsgen.py`. Keep file names 8.3.
-- `freedos.img` is the official FreeDOS 1.4 boot floppy with `FDCONFIG.SYS`/`FDAUTO.BAT`
-  replaced (sources in `dos/floppy/`) so it boots to a prompt instead of the installer. Edit
-  it with mtools (`mcopy -i`).
+- `freedos.img` is built by `dos/build-floppy.sh` from the official FreeDOS 1.4 boot
+  floppy: installer removed, `FDCONFIG.SYS`/`FDAUTO.BAT` from `dos/floppy/` (keep them
+  CRLF), plus programs from the FreeDOS package repository (list in the script,
+  checksums in `dos/floppy/packages.sha256`). It loads HIMEMX and CTMOUSE at boot; about
+  350 KB is free. To change the floppy, edit the script or `dos/floppy/`, then run
+  `build-floppy.sh`, `build-image.sh`, `flash.sh`. For one-off edits use mtools
+  (`mcopy -i`).
+- `hd.img` (drive C:, 11.8 MiB, FAT12, about 3.8 MB free) is built by `dos/build-hd.sh`
+  and is **not committed**: it holds Phil's Computer Lab DOS Benchmark Pack 1.6 without
+  Quake (19 MB, too big) in `C:\DOSBENCH` and TOPBENCH 0.40c in `C:\TOPBENCH`. Run
+  `build-hd.sh` once on a new checkout before `build-image.sh`. The geometry must stay
+  16 heads / 63 sectors (what tiny386's IDE reports). Flash has under 1 MB left after it.
+- The board uses its own partition table, `esp/partitions_olimexp4pc.csv`: upstream's
+  4 MB `vmlinux.bin` partition is dropped and `storage` is 14 MB at 0x200000. Booting a
+  Linux kernel from a flash partition is therefore not available on this board.
 - BIOS files come from tiny386's GitHub release, not built locally.
 - Use FreeDOS, not MS-DOS: MS-DOS has no legitimate free download.
 
@@ -161,9 +182,9 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   `usb_input.c` install the host with `fsls_only`, so the hub itself runs at full speed.
   With that, a keyboard/mouse dongle enumerates (both HID interfaces connect).
 - microSD is SDMMC slot 0 with card power on GPIO45 (low = on).
-- Not yet verified on hardware: keystrokes/mouse movement actually reaching the guest
-  (enumeration is verified), audio, SD card, writes to the flash floppy. FreeDOS on the
-  floppy has no mouse driver loaded.
+- The USB keyboard works in the guest. Not yet verified on hardware: mouse movement in
+  programs, audio, SD card, writes to the flash floppy. CTMOUSE loads and
+  finds the emulated PS/2 mouse.
 
 ## Testing on the board
 

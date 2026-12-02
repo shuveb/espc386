@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 BUILD=../tiny386/esp/build
 mkdir -p out
 python "$IDF_PATH/components/fatfs/wl_fatfsgen.py" --output_file out/storage.bin \
-    --partition_size 0xA00000 --sector_size 4096 storage_root
+    --partition_size 0xE00000 --sector_size 4096 storage_root
 python -m esptool --chip esp32p4 merge-bin -o out/tiny386-olimexp4pc-freedos.bin \
     --flash-mode dio --flash-size 16MB --flash-freq 80m --pad-to-size 16MB \
     0x2000   "$BUILD/bootloader/bootloader.bin" \
@@ -18,4 +18,4 @@ python -m esptool --chip esp32p4 merge-bin -o out/tiny386-olimexp4pc-freedos.bin
     0x10000  "$BUILD/tiny386.bin" \
     0x1d0000 bios/bios.bin \
     0x1f0000 bios/vgabios.bin \
-    0x600000 out/storage.bin
+    0x200000 out/storage.bin
