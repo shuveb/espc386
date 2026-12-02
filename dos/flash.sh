@@ -4,6 +4,8 @@
 # Usage: ./flash.sh [serial-port]     (port is auto-detected if omitted)
 set -e
 cd "$(dirname "$0")/out"
+# bench.sh skips the storage partition when this says its own is on the board
+rm -f bench/flashed.stamp
 . ~/esp/esp-idf-v6.0.3/export.sh >/dev/null
 PORT_ARGS=()
 [ -n "$1" ] && PORT_ARGS=(-p "$1")

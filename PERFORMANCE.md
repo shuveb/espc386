@@ -43,7 +43,8 @@ made no difference or made things worse.
 | 13 | 2026-12-02 | 12 + HDMI driver compiled `-O3` | 49.86 | 51.48 | display 32.5 frames/s, **CPU −10%**: see below |
 | 13b | 2026-12-02 | Same build, second boot | 49.99 | 49.35 | repeat |
 | 14 | 2026-12-02 | 13 + partial redraw: the text renderer reports the lines it drew on, `redraw()` pushes only those slices | 57.70 | 64.78 | kept: FPU +15%, video task 46% → 7% of core 0 |
-| 14b | 2026-12-02 | Same build, second boot (this is what is flashed) | 58.81 | 64.94 | repeat |
+| 14b | 2026-12-02 | Same build, second boot | 58.81 | 64.94 | repeat |
+| 15 | 2026-12-02 | 14 + graphics cap 10, changed-line drawing, font check in text mode (this is what is flashed) | ~59 | ~66 | no effect on Landmark; see "Graphics modes" |
 
 Readings taken by hand (Landmark started from the keyboard through `DOSBENCH.BAT`):
 
@@ -85,8 +86,176 @@ What was found on the way:
 
 Partial redraw only helps text modes. In graphics modes the renderer still draws and
 `redraw()` still reads the whole picture every frame (only the conversion is skipped
-for unchanged slices), now at up to about 30 frames/s, so a graphics program may run
-its CPU slower than before these changes. Not measured yet.
+for unchanged slices). Measured in the next section.
+
+## Graphics modes
+
+Measured with Doom 1.9 shareware from the benchmark pack, which needs no key press and
+prints its result in text mode:
+
+```sh
+RUN='C:
+CD \DOSBENCH\MARKS\DOOMS
+DOOM -config min.cfg -timedemo demo3
+DOOMFPS1' SHOW='timed|FPS' WAIT=290 dos/bench.sh <label>
+```
+
+Doom frames/s = 35 x 2134 / realtics (`DOOMFPS1` prints it). The display rate is the
+`sysmon:   video` line's slices pushed / 32 / 10 s while the demo runs. The cap is
+`VGA_GRAPHIC_FPS_CAP` in `board_olimexp4pc.h`: `vga_graphic_refresh()` returns without
+drawing when the last picture is younger than that. All rows 2026-12-02, build 14 plus
+the cap.
+
+| # | Graphics cap | Doom realtics | Doom frames/s | Display frames/s | `vga_task`, core 0 |
+|---|---|---|---|---|---|
+| g00 | none (build 14 as committed) | 6365 | 11.73 | 15.0 | 76% |
+| g02 | none | 6388 | 11.69 | 14.9 | 76% |
+| g06 | none | 6361 | 11.74 | 15.2 | 77% |
+| g01 | 10 | 5758 | 12.97 | 9.1 | 49% |
+| g05 | 10 | 5756 | 12.98 | 8.8 | 48% |
+| g04 | 7 | 5437 | 13.74 | 6.5 | 36% |
+| g03 | 5 | 5237 | 14.26 | 4.7 | 25% |
+
+- Repeats agree within 0.05 frames/s, far tighter than Landmark.
+- Without a cap the display reaches 15 frames/s in mode 13h, not 30: a graphics frame
+  takes the video task about 51 ms, of which 12 ms is `lcd_draw()` and the other 39 ms
+  is drawing the picture (the per-pixel loop in `vga_graphic_refresh()`, 640x400 pixels
+  written to PSRAM) and `redraw()`'s copy of it.
+- Every display frame a second costs Doom about 0.25 frames/s; the line extrapolates to
+  about 15.5 with no display at all. So at 15 display frames/s video takes a quarter
+  of the emulated CPU's speed, on the other core.
+- The display runs a little under the cap because the video task wakes on 10 ms ticks.
+- 3DBench 1.0 (`LOADFIX 3DBENCH` in `C:\DOSBENCH\MARKS\3DBENCH`; without `LOADFIX` it
+  says "Packed file is corrupt"; the figure stays on screen, read after 150 s, OCR does
+  not read it reliably): 9.8 without a cap (g08), 10.5 with cap 10 (g07). One run each.
+
+### Drawing only the changed lines
+
+`VGA_LINE_TRACK` (board header, code in `vga_graphic_refresh()`): the bytes of video
+memory each line was drawn from are kept; a line whose bytes are the same is neither
+drawn nor pushed, and `redraw()` gets only the range of lines drawn (nothing for an
+unchanged picture). 256-colour lines have their own loop without the per-pixel
+`switch`, and the second copy of a doubled line is copied from the first. Same Doom
+run (full `demo3`); "lines" is lines drawn per second out of 400 a picture.
+
+| # | Change | Cap | Doom frames/s | Looks/s | Lines/s | `vga_task` |
+|---|---|---|---|---|---|---|
+| g10–g12 | tracking written, but `malloc()` failed (internal heap only), so it was off | none / 10 / 20 | 11.35 / 13.28 / 11.40 | – | – | 73 / 41 / 73% |
+| g20 | memory from PSRAM (`heap_caps_malloc`); lines compared by address and bytes | none | 12.29 | 24.6 | 5000 | 39% |
+| g21 | same | 10 | 13.38 | 9.1 | 3560 | 27% |
+| g22 | same | 20 | 12.47 | 17.5 | 4900 | 37% |
+| g30 | lines compared by bytes only | none | 13.78 | 32 | 1600 | 26% |
+| g32 | same | 20 | 13.97 | 16.6 | 1520 | 23% |
+| g31 | same | 10 | 14.59 | 8.6 | 980 | 15% |
+
+- Doom shows one page of video memory while it draws the next (three pages in turn),
+  so every line's address changes at each picture. Comparing addresses made every
+  line "changed" (g20–g22); the bytes alone decide now.
+- With `min.cfg` only the small view window changes, so this is close to the best
+  case. A full-screen view changes most lines every frame and gains less.
+- Result: 11.72 → 13.78 without a cap (+18%) and 12.98 → 14.59 with cap 10 (+12%).
+  The cap is left at 10.
+- Side effect found: after Doom the text screen showed wrong shapes for spaces. A mode
+  set loads the font after the text is cleared, and with `FULL_UPDATE` off the cells
+  already drawn kept the old shapes. `vga_text_refresh()` now sums the font every
+  eighth picture and redraws everything when it changes. Landmark after all of this
+  (row 15): CPU ~59, FPU ~66, `vga_task` 8%.
+
+### Quick test
+
+`dos/doombench.sh <label>` plays the first 420 ticks of `demo3` (cut by
+`dos/tools/cutdemo.py`, about 35 s) and takes the picture as soon as the firmware
+prints `vga: mode 1` (back in text mode, `VGA_LOG_MODE`). A run is 1 min 23 s when
+only the firmware is flashed; the frame is taken about 65 s after reset. `FULL=1`
+plays the whole demo. The short demo's figures are lower than the full demo's (its
+scenes are heavier) and are not comparable with the tables above.
+
+| # | Build | Cap | realtics | frames/s |
+|---|---|---|---|---|
+| q01–q03 | bytes-only line tracking | 10 | 1223, 1225, 1221 | 12.02, 12.00, 12.04 |
+| q04–q06 | same | none | –, 1280, 1281 | –, 11.48, 11.48 |
+| d01, d03 | + changed lines straight to the HDMI driver (`REDRAW_DIRECT`) | 10 | 1221, 1220 | 12.04, 12.05 |
+| d02 | same | none | 1271 | 11.57 |
+| f02 | + flush only the 800 pixels written, a call a line | 10 | 1221 | 12.04 |
+| w01 | flush as before (whole rows, one call); byte loop, timers added | 10 | 1218 | 12.07 |
+| w02 | + conversion four pixels a step, word writes (`HDMI_CONVERT_WORDS`) | 10 | 1213 | 12.12 |
+| x01 | same + a timed extra pass reading the source (diagnostic) | 10 | 1213 | 12.12 |
+| c01 | + changed columns of each line only | 10 | 1179 | 12.47 |
+
+`REDRAW_DIRECT` (d01–d03): `vga_graphic_refresh()` calls the redraw callback once for
+each run of changed lines instead of once for the range from the first to the last,
+and `redraw()` gives those lines to `lcd_draw_lines()`, which converts them from the
+picture where it is: no copy to the slice buffer, no hash. Per 10 s with no cap:
+
+| | slices or calls | lines converted | video step | of it in the HDMI driver | `vga_task` |
+|---|---|---|---|---|---|
+| before (q05) | 1000 slices, 880 converted | about 16 500 | 2330–2400 ms | 1460–1500 ms | 22–23% |
+| `REDRAW_DIRECT` (d02) | 950 calls | 15 500 | 1940–2010 ms | 1320–1370 ms | 19–20% |
+
+A small gain: the video task does 17% less, Doom gains 0.8% with no cap and nothing
+measurable at cap 10. Two things learned. The slices already matched the changed
+lines closely in this demo (only 6% fewer lines converted), so exact lines save
+little here; it should matter more for a program that changes lines far apart. And
+dropping the copy and the hash took only about 10% off the driver's time: the
+conversion and the cache flush themselves cost about 85 µs a line (106 ns a pixel),
+so that is where the rest is.
+
+Where the 85 µs a line goes (f02–x01, cap 10, time in `lcd_draw_lines()` divided by
+lines converted):
+
+| # | Change | µs a line | of it cache flush |
+|---|---|---|---|
+| d01 | `REDRAW_DIRECT` | 86 | – |
+| f02 | flush only the written 800 of 1280 pixels, one call a line | 87 | – |
+| w01 | flush whole rows again; timer around the flush | 87 | 9.7 |
+| w02 | four pixels a step, three word writes | 83 | 9.8 |
+| x01 | w02 with the source read once beforehand, timed | 87 | 9.7 (reading: 12) |
+
+- **Flushing less did nothing** (f02, taken out again): the flush is 10 of the 87 µs.
+- **The quicker loop saves 5%** (w02, kept): the arithmetic was never the cost.
+- **About 50 of the 83 µs is writing the HDMI frame buffer.** Reading the 1600
+  source bytes costs 12 µs a line, the flush 10, and the arithmetic about 10 at
+  most (a guess: a few cycles a pixel). The rest is the 2400 bytes written to
+  PSRAM through the cache, which the emulator on the other core and the DSI
+  read-out (166 MB/s from the same PSRAM) compete for. Not measured apart: whether
+  it is the fetch of each cache line before it is written or lines of the emulator
+  being pushed out.
+
+So fewer bytes written is what would help, not a faster loop. In the test demo the
+view window is about 150 of the 800 pixels wide (`min.cfg`), yet every changed line
+is converted over its whole width.
+
+**Changed columns (c01–c03, kept).** In the 256-colour modes a byte of video memory
+is a pixel, so `vga_graphic_refresh()` finds the first and last byte of a line that
+differ, draws only those pixels into the picture and passes the columns on (the widest
+of a run of lines); `lcd_draw_lines()` converts only those. `BIG=1` was added to
+`doombench.sh` for this: the view at full size and high detail (`screenblocks 10`,
+`detaillevel 0`) instead of `min.cfg`'s small view at low detail.
+
+| # | View | Columns | realtics | frames/s | pixels converted per 10 s | driver per line | `vga_task` |
+|---|---|---|---|---|---|---|---|
+| w02 | small | whole line (800) | 1213 | 12.12 | about 9.5 million | 83 µs | 13% |
+| c01 | small | changed only | 1179 | 12.47 | 2.6–5.0 million | 27–43 µs | 5–8% |
+| c03 | full size | whole picture width (640) | 4581 | 3.21 | 6.3–7.4 million | 72–75 µs | 10–11% |
+| c02 | full size | changed only | 4578 | 3.21 | 6.5–7.2 million | 71–76 µs | 10–11% |
+
+- Small view: +3% in Doom and the video task's time about halved. The cache flush
+  got cheaper too (10 → 4–6 µs a line) though it covers the same rows, so it costs by
+  what was written, not by what it is asked to flush.
+- Full-size view: no change, as expected (every column changes). More to the point,
+  Doom makes only 3.2 pictures a second there and the video task takes 10% of its
+  core: at full size the emulated CPU is the limit and video work is not.
+- Mid-demo frames of both views looked at (v02, v03): picture correct.
+
+Found on the way:
+
+- With `REDRAW_DIRECT` the text screen converted 16 lines 50 times a second at an idle
+  prompt (`vga_task` 5.2%): `vga_text_refresh()` drew the cursor's cell on every
+  refresh, which the slice hash used to hide. It now draws it only when the cursor
+  goes on or off (or moves).
+- `flash.sh` now deletes `out/bench/flashed.stamp`; run f01 was void because
+  `bench.sh` thought its own storage image was still on the board after the normal
+  system had been flashed.
 
 ## Where the host CPU time goes
 
@@ -117,12 +286,19 @@ and is invisible here.
   shift tried), time since boot.
 - Why the FPU score drops with the fast path (74.6 with the plain interpreter, 56–65
   with it).
-- The cost of video in graphics modes (see above), and whether a frame-rate cap is
-  needed there.
+- Where the 39 ms of a graphics frame outside `lcd_draw()` goes (drawing or the copy).
 
 ## Ideas not tried yet
 
-- Graphics modes: cap the frame rate, or track which lines of the picture changed.
+- Doubled modes (320x200): copy the converted line above instead of converting the
+  same pixels again. Saves at most the reading and arithmetic (about 20 of 83 µs a
+  line), not the writes; and at full-size view video is 10% of one core while Doom is
+  held back by the emulated CPU, so little to gain.
+- The graphics cap is still 10 pictures a second; with the video task now at 5–11% in
+  Doom a higher cap may cost little (cap 20 was 4% slower than cap 10 before these
+  changes; not measured since).
+- `VGA_STORE_CHANGED` / the 16-colour quick path in `vga.c` is not enabled on this
+  board; not measured (Windows 3.x would be the test).
 - A smaller HDMI mode, to cut the DMA read-out of the frame buffer (166 MB/s); 30 Hz is
   ruled out because few monitors accept it.
 - `FULL_UPDATE` off means a program that reloads the font while text is on screen keeps

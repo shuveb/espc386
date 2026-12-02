@@ -54,9 +54,13 @@ Upstream files the port edits (re-check these after a pull):
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
-- `esp/main/esp_main.c` — `sysmon_start()` call; `REDRAW_NO_SLICE_DELAY` and
-  `REDRAW_PARTIAL` blocks in `redraw()`.
-- `vga.c` — `vga_text_refresh()` passes the lines it drew on to the redraw callback
+- `esp/main/esp_main.c` — `sysmon_start()` call; `REDRAW_NO_SLICE_DELAY`,
+  `REDRAW_PARTIAL` and `REDRAW_DIRECT` blocks in `redraw()`.
+- `vga.c` — in `vga_graphic_refresh()` the `VGA_GRAPHIC_FPS_CAP` block and the
+  `VGA_LINES` blocks (changed-line drawing); `vga: mode` log line in `vga_refresh()`
+  (`VGA_LOG_MODE`); font sum in `vga_text_refresh()` (redraw when the font changes);
+  the cursor's cell is drawn only when the cursor changes;
+  `vga_text_refresh()` passes the lines it drew on to the redraw callback
   (and does not call it when nothing changed) instead of always the whole screen.
 - `esp/dependencies.lock` — rewritten by every build; not a real change, left uncommitted
   (the submodule is set to `ignore = dirty` for this reason).
@@ -161,14 +165,22 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   buffer; `lcd_draw()` in `lcd_hdmi_lt8912b.c` converts and centres it in 1280x720.
 - Link settings are Olimex's: 1280x720@60, 80 MHz pixel clock from `PLL_F160M`, 2 lanes at
   1500 Mbps, `disable_lp`. The IDF version (5.5.5 vs 6.0.3) makes no difference.
-- `lcd_draw()` depends on `redraw()` in `esp_main.c`: it is called once per slice with
-  `y_start = LCD_WIDTH / NN * i`. `FB_SLICES` must equal `NN` (32).
+- With `REDRAW_DIRECT` (set in the board header) `redraw()` passes the changed lines to
+  `lcd_draw_lines()`, which converts them straight from the emulator's picture; the
+  graphics renderer calls `redraw()` once per run of changed lines, with the changed
+  columns in 256-colour modes. Its cost is the
+  writes to the PSRAM frame buffer, not the arithmetic or the cache flush
+  (`PERFORMANCE.md`). Without it the old
+  path is used: `lcd_draw()` once per slice with `y_start = LCD_WIDTH / NN * i`
+  (`FB_SLICES` must equal `NN`, 32), skipping slices whose hash is unchanged.
 - Video is tuned for the emulated CPU's speed, see "Video work and the emulated CPU" in
   `PERFORMANCE.md`: `FULL_UPDATE` is off, `redraw()` pushes only the slices the text
-  renderer drew on (`REDRAW_PARTIAL`), `lcd_draw()` skips slices whose pixels hash the
-  same as last time, and `vga_task` runs at priority 1 (at 0 it shares the core with the
+  renderer drew on (`REDRAW_PARTIAL`, `REDRAW_DIRECT`), and `vga_task` runs at priority 1 (at 0 it shares the core with the
   idle task tick for tick). Reading the whole picture from PSRAM every frame costs the
-  emulator over 10%; graphics modes still do that.
+  emulator over 10%. Graphics modes are looked at at most `VGA_GRAPHIC_FPS_CAP` (10)
+  times a second, and only lines whose video memory changed are drawn and pushed
+  (`VGA_LINE_TRACK`; its buffers come from the PSRAM heap, `malloc()` here only has
+  the internal heap).
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
@@ -206,6 +218,13 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   credits each core's unaccounted time to the highest-priority runnable task pinned
   there. Interrupt time is charged to the interrupted task, and DMA work (HDMI read-out)
   does not appear.
+
+- **Graphics speed: `dos/doombench.sh <label>`** runs a 420-tick Doom timedemo through
+  `bench.sh` and prints the frames per second; under 1.5 minutes a run, repeats
+  within 0.05 frames/s. `FULL=1` plays the whole demo. `BIG=1` uses the full-size view at high detail
+  (3.2 frames/s: the emulated CPU is the limit there, not video). `bench.sh` takes `RUN`, `SHOW`,
+  `UNTIL` and `ADD_C` (one or more `file:DOS path`) for other programs. The `sysmon:   graphics` line gives looks
+  and lines drawn. Results in `PERFORMANCE.md`, "Graphics modes".
 
 - **Speed experiments: `dos/bench.sh <label>`** flashes the current build with a floppy
   that starts Landmark 6.00 from `FDAUTO.BAT`, then saves an HDMI frame and serial log
