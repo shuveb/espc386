@@ -44,7 +44,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`.
 
 Upstream files the port edits (re-check these after a pull):
@@ -53,6 +53,7 @@ Upstream files the port edits (re-check these after a pull):
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
+- `esp/main/esp_main.c` — `sysmon_start()` call.
 - `esp/dependencies.lock` — rewritten by every build; not a real change, left uncommitted
   (the submodule is set to `ignore = dirty` for this reason).
 
@@ -104,8 +105,7 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
   `olimexp4pc` and `n` for other boards, and CMake caches it per build directory.
   Pre-decoding takes about 3 MB of the emulator's PSRAM pool, which is why
   `PSRAM_ALLOC_LEN` is 24 MB (with 20 MB it aborts at boot with "psram error").
-  Landmark 6.00 on the board, `n` → `pd`: CPU 27.91 → 66.39 MHz AT, FPU 74.69 → 57.63 MHz,
-  video 5461 → 5783 chr/ms.
+  Measurements are in `PERFORMANCE.md`.
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
@@ -187,6 +187,23 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   finds the emulated PS/2 mouse.
 
 ## Testing on the board
+
+- **Resource monitor:** `esp/main/sysmon.c` prints `sysmon:` lines on the serial console
+  every `SYSMON_PERIOD_MS` (10 s, board header): CPU per task as a percent of one core,
+  stack headroom, internal and PSRAM heap. It needs the FreeRTOS run-time stats options
+  set in `sdkconfig.olimexp4pc`. FreeRTOS only updates a task's counter when the task is
+  switched out, so the emulator task (which never yields) would read 0; `sysmon.c`
+  credits each core's unaccounted time to the highest-priority runnable task pinned
+  there. Interrupt time is charged to the interrupted task, and DMA work (HDMI read-out)
+  does not appear.
+
+- **Speed experiments: `dos/bench.sh <label>`** flashes the current build with a floppy
+  that starts Landmark 6.00 from `FDAUTO.BAT`, then saves an HDMI frame and serial log
+  to `dos/out/bench/` and prints the scores it reads by OCR (`dos/tools/ocr.swift`). It
+  needs no keyboard input. Log every experiment in `PERFORMANCE.md`, including the ones
+  that did nothing. The board is left booting into Landmark; `build-image.sh` +
+  `flash.sh` restore the normal system. OCR sometimes misses a line or reads a stale
+  bar, so check the frame when a number looks odd.
 
 - HDMI goes into a UGREEN capture card on this Mac:
   `imagesnap -q -w 1 -d "UGREEN 25773" out.jpg`.
