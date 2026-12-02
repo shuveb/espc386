@@ -49,11 +49,15 @@ Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.
 
 Upstream files the port edits (re-check these after a pull):
 
-- `esp/main/CMakeLists.txt` — two extra source files and the `USE_FAST` option.
+- `esp/main/CMakeLists.txt` — extra source files, the `USE_FAST` option, `-O3` for the
+  HDMI driver.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
-- `esp/main/esp_main.c` — `sysmon_start()` call.
+- `esp/main/esp_main.c` — `sysmon_start()` call; `REDRAW_NO_SLICE_DELAY` and
+  `REDRAW_PARTIAL` blocks in `redraw()`.
+- `vga.c` — `vga_text_refresh()` passes the lines it drew on to the redraw callback
+  (and does not call it when nothing changed) instead of always the whole screen.
 - `esp/dependencies.lock` — rewritten by every build; not a real change, left uncommitted
   (the submodule is set to `ignore = dirty` for this reason).
 
@@ -99,13 +103,12 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
 ```
 
 - `-DBOARD=` is required on every invocation; the default is an ESP32-S3 board.
-- The CPU core is chosen with `-DUSE_FAST=`: `pd` = tiny386's fast path with
-  pre-decoding (`fast/fast.c`), `y` = fast path only, `n` = plain interpreter (`i386.c`).
-  The port added this option to `esp/main/CMakeLists.txt`; it defaults to `pd` for
-  `olimexp4pc` and `n` for other boards, and CMake caches it per build directory.
-  Pre-decoding takes about 3 MB of the emulator's PSRAM pool, which is why
-  `PSRAM_ALLOC_LEN` is 24 MB (with 20 MB it aborts at boot with "psram error").
-  Measurements are in `PERFORMANCE.md`.
+- The CPU core is chosen with `-DUSE_FAST=`: `y` = tiny386's fast path (`fast/fast.c`),
+  `pd` = fast path with pre-decoding, `n` = plain interpreter (`i386.c`). The port added
+  this option to `esp/main/CMakeLists.txt`; it defaults to `y` for `olimexp4pc` and `n`
+  for other boards, and CMake caches it per build directory. Pre-decoding gave no gain
+  on this board and takes about 3 MB of the emulator's PSRAM pool, so `PSRAM_ALLOC_LEN`
+  is 24 MB with `pd` and 20 MB otherwise. Measurements are in `PERFORMANCE.md`.
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
@@ -160,6 +163,12 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   1500 Mbps, `disable_lp`. The IDF version (5.5.5 vs 6.0.3) makes no difference.
 - `lcd_draw()` depends on `redraw()` in `esp_main.c`: it is called once per slice with
   `y_start = LCD_WIDTH / NN * i`. `FB_SLICES` must equal `NN` (32).
+- Video is tuned for the emulated CPU's speed, see "Video work and the emulated CPU" in
+  `PERFORMANCE.md`: `FULL_UPDATE` is off, `redraw()` pushes only the slices the text
+  renderer drew on (`REDRAW_PARTIAL`), `lcd_draw()` skips slices whose pixels hash the
+  same as last time, and `vga_task` runs at priority 1 (at 0 it shares the core with the
+  idle task tick for tick). Reading the whole picture from PSRAM every frame costs the
+  emulator over 10%; graphics modes still do that.
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
@@ -190,7 +199,8 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
 
 - **Resource monitor:** `esp/main/sysmon.c` prints `sysmon:` lines on the serial console
   every `SYSMON_PERIOD_MS` (10 s, board header): CPU per task as a percent of one core,
-  stack headroom, internal and PSRAM heap. It needs the FreeRTOS run-time stats options
+  stack headroom, internal and PSRAM heap, and a `video` line (slices pushed and
+  converted, time in the video step). It needs the FreeRTOS run-time stats options
   set in `sdkconfig.olimexp4pc`. FreeRTOS only updates a task's counter when the task is
   switched out, so the emulator task (which never yields) would read 0; `sysmon.c`
   credits each core's unaccounted time to the highest-priority runnable task pinned
