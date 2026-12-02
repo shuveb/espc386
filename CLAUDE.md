@@ -5,10 +5,11 @@ Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.
 
 ## Layout
 
-- `tiny386/` — git submodule: github.com/hchunhui/tiny386 with the port (board target
-  `olimexp4pc`) committed on the local branch `olimexp4pc`. That branch exists only in
-  this checkout; upstream doesn't have it, so a fresh clone of this repo cannot fetch the
-  submodule commit until the branch is pushed to a fork and `.gitmodules` points there.
+- `tiny386/` — git submodule pointing at the fork `github.com/shuveb/tiny386`, branch
+  `olimexp4pc`: upstream github.com/hchunhui/tiny386 plus the port (board target
+  `olimexp4pc`). In this checkout the remotes are `origin` = upstream, `fork` = the fork;
+  a fresh clone has only the fork as `origin`, so add upstream as a remote there. Clone
+  this repo with `--recurse-submodules`.
 - `dos/` — everything needed to flash a bootable system:
   - `bios/` — `bios.bin`, `vgabios.bin` from tiny386's release.
   - `storage_root/` — content of the `storage` FAT partition (ini + `freedos.img`).
@@ -35,8 +36,9 @@ Update this table whenever any of these moves.
 
 ### Taking a newer tiny386
 
-The port is one commit on branch `olimexp4pc` on top of the commit above: `git fetch`,
-then `git rebase origin/master`, and commit the new submodule pointer in this repo. See
+The port is one commit on branch `olimexp4pc` on top of the commit above: fetch upstream,
+rebase onto its `master`, force-push the branch to the fork, and commit the new submodule
+pointer in this repo. See
 what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 

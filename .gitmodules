@@ -1,5 +1,5 @@
 [submodule "tiny386"]
 	path = tiny386
-	url = https://github.com/hchunhui/tiny386
+	url = https://github.com/shuveb/tiny386.git
 	branch = olimexp4pc
 	ignore = dirty
