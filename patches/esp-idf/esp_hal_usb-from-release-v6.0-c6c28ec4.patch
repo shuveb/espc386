@@ -1,0 +1,355 @@
+diff --git a/components/esp_hal_usb/esp32h4/include/hal/usb_dwc_ll.h b/components/esp_hal_usb/esp32h4/include/hal/usb_dwc_ll.h
+index 3a2975685..359b7174d 100644
+--- a/components/esp_hal_usb/esp32h4/include/hal/usb_dwc_ll.h
++++ b/components/esp_hal_usb/esp32h4/include/hal/usb_dwc_ll.h
+@@ -928,6 +928,10 @@ static inline usb_dwc_host_chan_regs_t *usb_dwc_ll_chan_get_regs(usb_dwc_dev_t *
+ #define USB_DWC_LL_QTD_STATUS_BUFFER       0x3     //AHB error occurred.
+ #define USB_DWC_LL_QTD_STATUS_NOT_EXECUTED 0x4     //QTD as never processed
+ 
++// Per the DWC_otg programming guide Section 6 (Scatter/Gather qTD structure), the non-isochronous
++// descriptor's "Total bytes to transfer" field is a 17-bit value (0 to 128K-1 bytes).
++#define USB_DWC_LL_QTD_NON_ISO_MAX_XFER_SIZE ((1U << 17) - 1)
++
+ /**
+  * @brief Set a QTD for a non isochronous IN transfer
+  *
+diff --git a/components/esp_hal_usb/esp32p4/include/hal/usb_dwc_ll.h b/components/esp_hal_usb/esp32p4/include/hal/usb_dwc_ll.h
+index d79133ca5..a432d7938 100644
+--- a/components/esp_hal_usb/esp32p4/include/hal/usb_dwc_ll.h
++++ b/components/esp_hal_usb/esp32p4/include/hal/usb_dwc_ll.h
+@@ -978,6 +978,10 @@ static inline usb_dwc_host_chan_regs_t *usb_dwc_ll_chan_get_regs(usb_dwc_dev_t *
+ #define USB_DWC_LL_QTD_STATUS_BUFFER       0x3     //AHB error occurred.
+ #define USB_DWC_LL_QTD_STATUS_NOT_EXECUTED 0x4     //QTD as never processed
+ 
++// Per the DWC_otg programming guide Section 6 (Scatter/Gather qTD structure), the non-isochronous
++// descriptor's "Total bytes to transfer" field is a 17-bit value (0 to 128K-1 bytes).
++#define USB_DWC_LL_QTD_NON_ISO_MAX_XFER_SIZE ((1U << 17) - 1)
++
+ /**
+  * @brief Set a QTD for a non isochronous IN transfer
+  *
+diff --git a/components/esp_hal_usb/esp32s2/include/hal/usb_dwc_ll.h b/components/esp_hal_usb/esp32s2/include/hal/usb_dwc_ll.h
+index 5ba840c13..ed02890ca 100644
+--- a/components/esp_hal_usb/esp32s2/include/hal/usb_dwc_ll.h
++++ b/components/esp_hal_usb/esp32s2/include/hal/usb_dwc_ll.h
+@@ -926,6 +926,10 @@ static inline usb_dwc_host_chan_regs_t *usb_dwc_ll_chan_get_regs(usb_dwc_dev_t *
+ #define USB_DWC_LL_QTD_STATUS_BUFFER       0x3     //AHB error occurred.
+ #define USB_DWC_LL_QTD_STATUS_NOT_EXECUTED 0x4     //QTD as never processed
+ 
++// Per the DWC_otg programming guide Section 6 (Scatter/Gather qTD structure), the non-isochronous
++// descriptor's "Total bytes to transfer" field is a 17-bit value (0 to 128K-1 bytes).
++#define USB_DWC_LL_QTD_NON_ISO_MAX_XFER_SIZE ((1U << 17) - 1)
++
+ /**
+  * @brief Set a QTD for a non isochronous IN transfer
+  *
+diff --git a/components/esp_hal_usb/esp32s3/include/hal/usb_dwc_ll.h b/components/esp_hal_usb/esp32s3/include/hal/usb_dwc_ll.h
+index 93ea797ec..e73a845d3 100644
+--- a/components/esp_hal_usb/esp32s3/include/hal/usb_dwc_ll.h
++++ b/components/esp_hal_usb/esp32s3/include/hal/usb_dwc_ll.h
+@@ -926,6 +926,10 @@ static inline usb_dwc_host_chan_regs_t *usb_dwc_ll_chan_get_regs(usb_dwc_dev_t *
+ #define USB_DWC_LL_QTD_STATUS_BUFFER       0x3     //AHB error occurred.
+ #define USB_DWC_LL_QTD_STATUS_NOT_EXECUTED 0x4     //QTD as never processed
+ 
++// Per the DWC_otg programming guide Section 6 (Scatter/Gather qTD structure), the non-isochronous
++// descriptor's "Total bytes to transfer" field is a 17-bit value (0 to 128K-1 bytes).
++#define USB_DWC_LL_QTD_NON_ISO_MAX_XFER_SIZE ((1U << 17) - 1)
++
+ /**
+  * @brief Set a QTD for a non isochronous IN transfer
+  *
+diff --git a/components/esp_hal_usb/esp32s3/include/hal/usb_wrap_ll.h b/components/esp_hal_usb/esp32s3/include/hal/usb_wrap_ll.h
+index 23a02a834..c011f5e39 100644
+--- a/components/esp_hal_usb/esp32s3/include/hal/usb_wrap_ll.h
++++ b/components/esp_hal_usb/esp32s3/include/hal/usb_wrap_ll.h
+@@ -17,6 +17,7 @@
+ /* ----------------------------- Macros & Types ----------------------------- */
+ 
+ #define USB_WRAP_LL_EXT_PHY_SUPPORTED           1   // Can route to an external FSLS PHY
++#define USB_WRAP_LL_DEPENDS_ON_BBPLL            1   // USB PHY depends on BBPLL
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/components/esp_hal_usb/include/hal/usb_dwc_hal.h b/components/esp_hal_usb/include/hal/usb_dwc_hal.h
+index 9e1d777b8..f49733d26 100644
+--- a/components/esp_hal_usb/include/hal/usb_dwc_hal.h
++++ b/components/esp_hal_usb/include/hal/usb_dwc_hal.h
+@@ -19,6 +19,8 @@ that don't support USB OTG.
+ #include "hal/assert.h"
+ #endif // SOC_USB_OTG_SUPPORTED
+ 
++#define USB_DWC_HAL_INIT_HAS_CONFIG (1) // This version of HAL has usb_dwc_hal_init_with_config()
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -27,6 +29,17 @@ extern "C" {
+ 
+ // ------------------------------------------------ Macros and Types ---------------------------------------------------
+ 
++/**
++ * @brief Number of RX FIFO lines reserved for status quadlets
++ *
++ * The DWC_otg core pushes status entries into the RX FIFO along with received data.
++ * Per host IN transfer: 1 packet status + 1 transfer complete + 1 channel halted
++ * (GRXSTSP.PKTSTS = 0b0010 / 0b0011 / 0b0111), so the RX FIFO must fit (MPS/4) + 3 lines.
++ * The Programming Guide ch. 2.1.2.1 specifies only +2, but testing showed 2 lines are
++ * not enough (with only +2, 512-byte interrupt-IN transfers are never completed).
++ */
++#define USB_DWC_HAL_RX_FIFO_STATUS_LINES 3
++
+ // ----------------------- Configs -------------------------
+ 
+ /**
+@@ -53,6 +66,16 @@ typedef struct {
+     uint32_t ptx_fifo_lines;                /**< Size of the Periodic FIFO in terms the number of FIFO lines */
+ } usb_dwc_hal_fifo_config_t;
+ 
++// USB DWC HAL configuration flags
++#define USB_DWC_HAL_CONFIG_FLAG_FSLS_ONLY (0x01u) // Init a High-Speed capable USB-DWC core as Full/Low-Speed only host
++
++/**
++ * @brief USB DWC HAL configuration structure
++ */
++typedef struct {
++    uint32_t flags;                         /**< USB DWC HAL configuration flags, see USB_DWC_HAL_CONFIG_FLAG_* macros */
++} usb_dwc_hal_config_t;
++
+ // --------------------- HAL Events ------------------------
+ 
+ /**
+@@ -173,16 +196,27 @@ typedef struct {
+     // FIFO related
+     usb_dwc_hal_fifo_config_t fifo_config;      /**< FIFO sizes configuration */
+ 
+-    // Configuration of the USB-DWC core. Read from read-only HW registers
+-    // These constants are cached from HW registers to avoid repeated reads
++    // Constants, do not change after HAL init
+     struct {
++        // Configuration of the USB-DWC core
++        // These constants are cached from read-only HW registers to avoid repeated reads
+         unsigned chan_num_total;                /**< Total number of channels for this configuration */
+         unsigned hsphy_type;                    /**< HS PHY type of this configuration */
+         unsigned fifo_size;                     /**< Total FIFO size [in lines] in this configuration */
+         unsigned max_size_byte_limit;           /**< Maximum size of a transfer in bytes */
+         unsigned max_size_packet_limit;         /**< Maximum size of a transfer in packets */
++
++        // Constant HAL configuration
++        union {
++            struct {
++                uint32_t fsls_only: 1;                  /**< Even if USB Core supports HS, force FS/LS only. Can be configured only during HAL init */
++                uint32_t reserved: 31;
++            };
++            uint32_t val;
++        } flags;
+     } constant_config;
+ 
++    // HAL internal flags. Reset (zeroized) during soft-reset procedure
+     union {
+         struct {
+             uint32_t dbnc_lock_enabled: 1;      /**< Debounce lock enabled */
+@@ -204,6 +238,19 @@ typedef struct {
+ 
+ // -------------------------------------------------- Core (Global) ----------------------------------------------------
+ 
++/**
++ * @brief Initialize the HAL context and check if DWC_OTG is alive
++ *
++ * Same as `usb_dwc_hal_init()` but accepts configuration structure.
++ *
++ * @attention The user must allocate memory for channel handlers with
++ *            `hal->channels.hdls = malloc(hal->constant_config.chan_num_total * sizeof(usb_dwc_hal_chan_t*))`
++ * @param[inout] hal     Context of the HAL layer
++ * @param[in]    port_id USB port ID
++ * @param[in]    config  USB DWC HAL configuration. Can be NULL.
++ */
++void usb_dwc_hal_init_with_config(usb_dwc_hal_context_t *hal, int port_id, const usb_dwc_hal_config_t *config);
++
+ /**
+  * @brief Initialize the HAL context and check if DWC_OTG is alive
+  *
+@@ -227,7 +274,10 @@ typedef struct {
+  * @param[inout] hal     Context of the HAL layer
+  * @param[in]    port_id USB port ID
+  */
+-void usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id);
++static inline void usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id)
++{
++    usb_dwc_hal_init_with_config(hal, port_id, NULL);
++}
+ 
+ /**
+  * @brief Deinitialize the HAL context
+@@ -296,19 +346,19 @@ void usb_dwc_hal_get_mps_limits(usb_dwc_hal_context_t *hal, usb_hal_fifo_mps_lim
+ /**
+  * @brief Get Transfer Size limit
+  *
+- * There are 2 constraints on the size of a transfer:
+- * 1. Maximum transfer size: The maximum total size of data that can be transferred in a single transfer.
+- *    This is determined by the width of the transfer size counter in the hardware
+- * 2. Maximum packet count: The maximum number of packets that can be transferred in a single transfer.
+- *    This is determined by the width of the packet counter in the hardware
++ * In Scatter/Gather DMA mode, a bulk/control transfer is described by a single non-isochronous qTD,
++ * so the transfer size is bounded by the qTD's 17-bit "Total bytes to transfer" field
++ * (0 to 128K-1 bytes). The HCTSIZ register carries no transfer size in this mode (its XferSize/PktCnt
++ * bits are instead NTD/SCHED_INFO), hence the GHWCFG3 transfer/packet counter widths do not apply.
+  *
+- * The actual maximum transfer size of a transfer is the minimum of (xfer_size, packet_count * MPS), where MPS is the maximum packet size of the endpoint.
++ * The returned value is floored to a whole number of maximum-sized packets, because an IN qTD's byte
++ * count must be programmed as an integer multiple of the endpoint's MPS.
+  *
+- * @see USB-DWC databook Table 5-26
++ * @see USB-DWC databook Section 5.4.41 (HCTSIZi), USB-DWC programming guide Section 6
+  *
+  * @param[in] hal Context of the HAL layer
+  * @param[in] mps Maximum packet size of the endpoint in bytes
+- * @return Maximum transfer size in bytes based on the hardware counters
++ * @return Maximum transfer size in bytes for a single bulk/control transfer
+  */
+ size_t usb_dwc_hal_get_xfer_size_limit(usb_dwc_hal_context_t *hal, uint16_t mps);
+ 
+@@ -370,14 +420,13 @@ static inline void usb_dwc_hal_port_toggle_power(usb_dwc_hal_context_t *hal, boo
+  * @note If the host port is already enabled, then issuing a reset will cause it be disabled and generate a
+  *       USB_DWC_HAL_PORT_EVENT_DISABLED event. The host port will not be enabled until the reset signal is released (thus
+  *       generating the USB_DWC_HAL_PORT_EVENT_ENABLED event)
++ * @note If this port is HS an it is configured for FS/LS operation only, HCFG.fslssupp will be set
++ *       so the host port does not respond to device's HS chirp.
+  *
+  * @param hal Context of the HAL layer
+  * @param enable Enable/disable reset signal
+  */
+-static inline void usb_dwc_hal_port_toggle_reset(usb_dwc_hal_context_t *hal, bool enable)
+-{
+-    usb_dwc_ll_hprt_set_port_reset(hal->dev, enable);
+-}
++void usb_dwc_hal_port_toggle_reset(usb_dwc_hal_context_t *hal, bool enable);
+ 
+ /**
+  * @brief Enable the host port
+diff --git a/components/esp_hal_usb/usb_dwc_hal.c b/components/esp_hal_usb/usb_dwc_hal.c
+index c2e0b4465..40aa10a0a 100644
+--- a/components/esp_hal_usb/usb_dwc_hal.c
++++ b/components/esp_hal_usb/usb_dwc_hal.c
+@@ -143,7 +143,7 @@ static void set_defaults(usb_dwc_hal_context_t *hal)
+     usb_dwc_ll_gusbcfg_force_host_mode(hal->dev);
+ }
+ 
+-void usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id)
++void usb_dwc_hal_init_with_config(usb_dwc_hal_context_t *hal, int port_id, const usb_dwc_hal_config_t *config)
+ {
+     // Check if a peripheral is alive by reading the core ID registers
+     HAL_ASSERT(port_id < SOC_USB_OTG_PERIPH_NUM);
+@@ -168,6 +168,13 @@ void usb_dwc_hal_init(usb_dwc_hal_context_t *hal, int port_id)
+     hal->constant_config.max_size_byte_limit = (1U << usb_dwc_ll_ghwcfg_get_xfer_size_width(dev)) - 1;
+     hal->constant_config.max_size_packet_limit = (1U << usb_dwc_ll_ghwcfg_get_packet_size_width(dev)) - 1;
+ 
++    // Check passed configuration flags
++    if (config) {
++        if (config->flags & USB_DWC_HAL_CONFIG_FLAG_FSLS_ONLY) {
++            hal->constant_config.flags.fsls_only = 1;
++        }
++    }
++
+     set_defaults(hal);
+ }
+ 
+@@ -257,7 +264,7 @@ void usb_dwc_hal_get_mps_limits(usb_dwc_hal_context_t *hal, usb_hal_fifo_mps_lim
+     HAL_ASSERT(hal->flags.fifo_sizes_set);
+ 
+     const usb_dwc_hal_fifo_config_t *fifo_config = &(hal->fifo_config);
+-    mps_limits->in_mps = (fifo_config->rx_fifo_lines - 2) * 4; // Two lines are reserved for status quadlets internally by USB_DWC
++    mps_limits->in_mps = (fifo_config->rx_fifo_lines - USB_DWC_HAL_RX_FIFO_STATUS_LINES) * 4;
+     mps_limits->non_periodic_out_mps = fifo_config->nptx_fifo_lines * 4;
+     mps_limits->periodic_out_mps = fifo_config->ptx_fifo_lines * 4;
+ }
+@@ -266,16 +273,23 @@ size_t usb_dwc_hal_get_xfer_size_limit(usb_dwc_hal_context_t *hal, uint16_t mps)
+ {
+     HAL_ASSERT(hal);
+     HAL_ASSERT(mps > 0);
+-    size_t max_xfer_size;
+ 
+-    // Minimum of the two limits
+-    if (mps * hal->constant_config.max_size_packet_limit > hal->constant_config.max_size_byte_limit) {
+-        // We hit the overall byte limit
+-        max_xfer_size = hal->constant_config.max_size_byte_limit;
+-    } else {
+-        // We hit the overall packet limit
+-        max_xfer_size = mps * hal->constant_config.max_size_packet_limit;
+-    }
++    /*
++     * In Scatter/Gather DMA mode the HCTSIZ register carries no transfer size: the bits used by the
++     * XferSize and PktCnt counters in Buffer DMA (slave) mode are instead NTD and SCHED_INFO
++     * (DWC_otg databook Section 5.4.41, Table 5-47). The per-transfer byte count lives in the
++     * non-isochronous qTD's "Total bytes to transfer" field, which is 17 bits wide (0 to 128K-1
++     * bytes, DWC_otg programming guide Section 6), so the GHWCFG3 transfer/packet counter widths
++     * (OTG_TRANS_COUNT_WIDTH / OTG_PACKET_COUNT_WIDTH) do not bound the transfer size here.
++     */
++    size_t max_xfer_size = USB_DWC_LL_QTD_NON_ISO_MAX_XFER_SIZE;
++
++    /*
++     * Floor to a whole number of maximum-sized packets: for IN transfers the qTD's byte count must
++     * be programmed as an integer multiple of the endpoint's MPS (programming guide Section 6), so
++     * an unaligned limit could be rounded up past the 17-bit field when the descriptor is filled.
++     */
++    max_xfer_size -= (max_xfer_size % mps);
+     return max_xfer_size;
+ }
+ 
+@@ -288,6 +302,15 @@ static inline void debounce_lock_enable(usb_dwc_hal_context_t *hal)
+     hal->flags.dbnc_lock_enabled = 1;
+ }
+ 
++void usb_dwc_hal_port_toggle_reset(usb_dwc_hal_context_t *hal, bool enable)
++{
++    // If the core is connected to HS PHY but configuration is FS/LS only
++    if (enable && hal->constant_config.hsphy_type && hal->constant_config.flags.fsls_only) {
++        usb_dwc_ll_hcfg_set_fsls_supp_only(hal->dev);
++    }
++    usb_dwc_ll_hprt_set_port_reset(hal->dev, enable);
++}
++
+ void usb_dwc_hal_port_enable(usb_dwc_hal_context_t *hal)
+ {
+     // Host Configuration
+@@ -444,14 +467,31 @@ bool usb_dwc_hal_chan_request_halt(usb_dwc_hal_chan_t *chan_obj)
+     if (chan_obj->flags.active) {
+         /*
+         Request a halt so long as the channel's active flag is set.
++        ChEna and ChDis (R/W1S): Their combination determines how the core interprets a write to HCCHARn (DWC_otg Programming Guide, section 3.5 "Halting a Channel"):
++        ChEna | ChDis | Meaning
++        ------+-------+------------------------------------------------------------------
++          1   |   0   | Normal - channel running
++          1   |   1   | Halt request: flush posted requests, finish the in-flight USB transaction, raise ChHltd, core clears both bits
++          0   |   1   | Request queue flush, NOT a halt. The core processes a disable on the channel's turn during arbitration, so a channel that is not enabled never gets it processed: no ChHltd
++          0   |   0   | Channel idle/disabled
++
+         - If the underlying hardware channel is already halted but the channel is pending interrupt handling,
+-        disabling the channel will have no effect (i.e., no channel interrupt is generated).
++        disabling the channel will have no effect (i.e., no channel interrupt is generated). Moreover, CHDIS must
++        NOT be written in this case:
++            - The documented halt sequence is ChDis and ChEna written together; writing ChDis alone to a channel
++            whose ChEna is already 0 is a request queue flush, not a halt (DWC_otg Programming Guide, section 3.5
++            "Halting a Channel").
++            - The core processes a disable request on the channel's turn during arbitration, so a channel that is
++            already halted never gets its disable processed: no ChHltd interrupt is generated and CHDIS is never
++            cleared (DWC_otg Programming Guide section 3.5, DWC_otg Databook, section 5.4.37 HCCHARn).
+         - If the underlying channel is currently active, disabling the channel will trigger a channel interrupt.
+ 
+         Regardless, setting the "halt_requested" should cause "usb_dwc_hal_chan_decode_intr()" to report the
+         USB_DWC_HAL_CHAN_EVENT_HALT_REQ event when channel interrupt is handled (pending or triggered).
+         */
+-        usb_dwc_ll_hcchar_disable_chan(chan_obj->regs);
++        if (usb_dwc_ll_hcchar_chan_is_enabled(chan_obj->regs)) {
++            usb_dwc_ll_hcchar_disable_chan(chan_obj->regs);
++        }
+         chan_obj->flags.halt_requested = 1;
+         return false;
+     } else {
+@@ -534,7 +574,6 @@ usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr(usb_dwc_hal_chan_t *chan_o
+     Errors > Channel Halt Request > Transfer completed
+     */
+     if (chan_intrs & CHAN_INTRS_ERROR_MSK) {    //Note: Errors are uncommon, so we check against the entire interrupt mask to reduce frequency of entering this call path
+-        HAL_ASSERT(chan_intrs & USB_DWC_LL_INTR_CHAN_CHHLTD);  //An error should have halted the channel
+         //Store the error in hal context
+         usb_dwc_hal_chan_error_t error;
+         if (chan_intrs & USB_DWC_LL_INTR_CHAN_STALL) {

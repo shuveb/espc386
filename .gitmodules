@@ -1,0 +1,5 @@
+[submodule "tiny386"]
+	path = tiny386
+	url = https://github.com/hchunhui/tiny386
+	branch = olimexp4pc
+	ignore = dirty
