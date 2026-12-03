@@ -5,3 +5,6 @@ dos/out/
 dos/downloads/
 # Built by dos/build-hd.sh from downloaded third-party archives
 dos/storage_root/hd.img
+
+# working plans and notes for the current round of work
+.plans/

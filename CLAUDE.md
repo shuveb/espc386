@@ -44,13 +44,15 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`.
 
 Upstream files the port edits (re-check these after a pull):
 
 - `esp/main/CMakeLists.txt` — extra source files, the `USE_FAST` option, `-O3` for the
   HDMI driver.
+- `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT (branch `jit`): `USE_FAST=jit`,
+  `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
@@ -108,7 +110,9 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
 
 - `-DBOARD=` is required on every invocation; the default is an ESP32-S3 board.
 - The CPU core is chosen with `-DUSE_FAST=`: `y` = tiny386's fast path (`fast/fast.c`),
-  `pd` = fast path with pre-decoding, `n` = plain interpreter (`i386.c`). The port added
+  `pd` = fast path with pre-decoding, `jit` = `pd` plus native code for hot blocks
+  (SLJIT, `tiny386/sljit/`, `fast/fast_jit.h`; code lives in PSRAM, `esp/main/jit_mem.c`;
+  Landmark +60%, Doom no gain: `PERFORMANCE.md`), `n` = plain interpreter (`i386.c`). The port added
   this option to `esp/main/CMakeLists.txt`; it defaults to `y` for `olimexp4pc` and `n`
   for other boards, and CMake caches it per build directory. Pre-decoding gave no gain
   on this board and takes about 3 MB of the emulator's PSRAM pool, so `PSRAM_ALLOC_LEN`
@@ -142,9 +146,12 @@ reads `tiny386.ini` from it. In the ini, a path starting with `/` is a file; a b
   350 KB is free. To change the floppy, edit the script or `dos/floppy/`, then run
   `build-floppy.sh`, `build-image.sh`, `flash.sh`. For one-off edits use mtools
   (`mcopy -i`).
-- `hd.img` (drive C:, 11.8 MiB, FAT12, about 3.8 MB free) is built by `dos/build-hd.sh`
+- `hd.img` (drive C:, 11.8 MiB, FAT12, about 270 KB free) is built by `dos/build-hd.sh`
   and is **not committed**: it holds Phil's Computer Lab DOS Benchmark Pack 1.6 without
-  Quake (19 MB, too big) in `C:\DOSBENCH` and TOPBENCH 0.40c in `C:\TOPBENCH`. Run
+  Quake (19 MB, too big) in `C:\DOSBENCH`, TOPBENCH 0.40c in `C:\TOPBENCH`, and six
+  small games in `C:\GAMES` (shareware episodes, demos and freeware; list and start
+  commands in `C:\GAMES\README.TXT`, sources in `dos/SOURCES.md`; not yet tried on the
+  board). The script needs `7zz` (`brew install sevenzip`). Run
   `build-hd.sh` once on a new checkout before `build-image.sh`. The geometry must stay
   16 heads / 63 sectors (what tiny386's IDE reports). Flash has under 1 MB left after it.
 - The board uses its own partition table, `esp/partitions_olimexp4pc.csv`: upstream's

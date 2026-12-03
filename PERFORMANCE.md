@@ -45,6 +45,7 @@ made no difference or made things worse.
 | 14 | 2026-12-02 | 13 + partial redraw: the text renderer reports the lines it drew on, `redraw()` pushes only those slices | 57.70 | 64.78 | kept: FPU +15%, video task 46% → 7% of core 0 |
 | 14b | 2026-12-02 | Same build, second boot | 58.81 | 64.94 | repeat |
 | 15 | 2026-12-02 | 14 + graphics cap 10, changed-line drawing, font check in text mode (this is what is flashed) | ~59 | ~66 | no effect on Landmark; see "Graphics modes" |
+| 16 | 2026-12-02 | 15 + `USE_FAST=jit`: native code for hot blocks (SLJIT), code in PSRAM (branch `jit`, `JIT_HOT` 64; `jit-04`) | 94.36 | 102.97 | **+60% CPU, +56% FPU** over 15; one run |
 
 Readings taken by hand (Landmark started from the keyboard through `DOSBENCH.BAT`):
 
@@ -181,6 +182,20 @@ scenes are heavier) and are not comparable with the tables above.
 | w02 | + conversion four pixels a step, word writes (`HDMI_CONVERT_WORDS`) | 10 | 1213 | 12.12 |
 | x01 | same + a timed extra pass reading the source (diagnostic) | 10 | 1213 | 12.12 |
 | c01 | + changed columns of each line only | 10 | 1179 | 12.47 |
+| base-d1, base-d2 | same, at tiny386 `3fde2b0` (`USE_FAST=y`, worktree `jit`) | 10 | 1178, 1177 | 12.48, 12.49 |
+| jit-d1, jit-d2 | `USE_FAST=jit` (native code for hot blocks, `JIT_HOT` 64) | 10 | 1202, 1196 | 12.23, 12.29 |
+| pd-d1 | `USE_FAST=pd` (pre-decoding alone) | 10 | 1116 | 13.17 |
+| jit-d3, jit-d4 | `USE_FAST=jit` after the review fixes, with counters (`sysmon:   jit`) | 10 | 1204, 1193 | 12.21, 12.32 |
+| jit-d5 | same, blocks compiled after 2000 runs instead of 64 (`JIT_HOT`) | 10 | 1114 | 13.20 |
+
+Doom and the JIT (pd-d1 to jit-d5): pre-decoding alone is 5% faster than the normal build
+here, and the JIT at `JIT_HOT` 64 is 7% slower than pre-decoding. Its counters: about
+1,400 blocks alive take 2.9 MB of RISC-V code (2 KB a block) in PSRAM; 5,000 to 6,700
+blocks compiled in a run and most of them dropped again (Doom patches its own code);
+150 to 600 ms of every 10 s in the compiler. At `JIT_HOT` 2000 it compiles 930 blocks and
+equals pre-decoding, no better: on the host 75% of Doom's instructions run as native code
+(9.6 of 12.9 thousand million), so on the board Doom's time is not in instruction
+dispatch. Landmark has not been run again at `JIT_HOT` 2000.
 
 `REDRAW_DIRECT` (d01–d03): `vga_graphic_refresh()` calls the redraw callback once for
 each run of changed lines instead of once for the range from the first to the last,

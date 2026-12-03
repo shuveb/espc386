@@ -27,3 +27,17 @@ refuses a zip whose checksum differs.
 |---|---|---|
 | `downloads/benchmarks/dosbench_v1.6.zip` | https://www.philscomputerlab.com/dos-benchmark-pack.html | `4d99356011d420c9f37f3f2f727e2c820fa3aa3878b86fdcc65db09699f547a6` |
 | `downloads/benchmarks/TOPBV40C.ZIP` | https://github.com/MobyGamer/TOPBENCH/releases/tag/0.40c | `de3ebae63f0e7bff5b5b8cb513e96ff90480c1235f188e666a00f69894ad81e6` |
+
+Games in `C:\GAMES` come from the DOS Games Archive
+(https://www.dosgamesarchive.com/download/<game>, file `https://www.dosgamesarchive.com/file.php?id=<id>`),
+kept in `downloads/games/`. Only titles that may be passed on freely: shareware episodes,
+demos, and freeware as the archive's pages state it.
+
+| File | Game, terms on its page | id | SHA-256 |
+|---|---|---|---|
+| `wolf3d.zip` | Wolfenstein 3D 1.0, shareware episode | 557 | `e9d2c095d3efa92995965c11c948093214cc7e8bccfcdcd0798abb5a0939429c` |
+| `gameedge.zip` | Softdisk's Gamer's Edge Sampler Disk (Dangerous Dave, Catacomb): "free to distribute as long as its contents are unaltered", so the whole disk is copied | 386 | `5521f62645ccd6184804c24bc2f1e7ef605eb563ebf776f7f4373346865338c6` |
+| `lemming.zip` | Lemmings playable demo (four levels) | 242 | `2691c56bc853e01eb6de4cc765675d62b86490c5f603c78d3dbe0d3532813a41` |
+| `keen-box.zip` | Commander Keen 1: Marooned on Mars, shareware episode | 110 | `1fa30e6bf1f00834cf61a9a807c8f93b7699317931dcd11a172c148e5efa6ac3` |
+| `pop1demo.zip` | Prince of Persia playable demo | 768 | `0d6ae855da186a60ce4d03e6192f578bb99249d49deca1d2e4cc0a04611c1e68` |
+| `supaplex.zip` | Supaplex, freeware (released by Digital Integration) | 202 | `ff5a4555a755cb120d49d5c36fd83f5b878de58066cdcb99add10b03a56652f7` |
