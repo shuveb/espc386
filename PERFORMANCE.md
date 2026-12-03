@@ -298,9 +298,40 @@ which the emulated CPU may have changed in between; if the game then restores th
 old bytes before the next look, the line compares equal and the screen keeps what
 was drawn. Drawing from the kept copy would close that. Until it is fixed and
 checked, `VGA_LINE_TRACK` is commented out in the board header: every look (still at
-most 10 a second) draws and converts the whole picture. Not measured with Doom on
-this build; without line tracking it gave about 12.0 frames/s against 12.5. Whether
-the artefacts are gone on this build is not yet confirmed.
+most 10 a second) draws and converts the whole picture. (Back on later the same
+day, see below; the cause turned out to be the retrace timing.)
+
+Doom quick test on the whole-picture build (2026-12-03, `USE_FAST=y`, one run each):
+
+| Run | Build | Realtics | Frames/s | `vga_task` | Looks/s reached |
+|---|---|---|---|---|---|
+| r01 | line tracking, cap 10 | 1175 | 12.51 | 5–10% | 9 |
+| w10 | whole picture, cap 10 | 1520 | 9.67 | 58–73% | about 8 |
+| w20 | whole picture, cap 20 | 1615 | 9.10 | 85% | about 10.5 |
+
+Drawing the whole picture costs Doom 23% at cap 10, far more than the 4% expected
+from the earlier "12.0 against 12.5": that 12.0 was on the old slice path, whose
+hash skipped the conversion of unchanged slices, while `REDRAW_DIRECT` without line
+tracking converts all 600 lines at every look (about 90 ms a look). At cap 20 the
+video task is saturated and reaches only about 10.5 looks a second, so the cap
+buys almost nothing and costs another 6%.
+
+**Line tracking back on, lines drawn from the kept copy (2026-12-03).** Doom: 12.49
+frames/s small view (x10), 3.23 full-size (x10big), as before. Played by hand,
+Dangerous Dave was again in slow motion with odd sprites, as it was not with the
+whole picture: so the copy race above was not the cause, or not all of it.
+
+**Vertical retrace followed the drawing, not the clock.** The retrace bits a program
+reads at port 3DAh were moved on only by `vga_step()`, which `redraw()` calls once
+for every 18 lines converted and the display task otherwise once a turn (10 ms
+sleep): three calls a retrace. Drawing the whole picture gave about 33 calls a
+look, so retraces came often; with line tracking and little to draw they came
+about 25 times a second, and a game that waits for the retrace (Dave) ran at a
+fraction of its speed. Doom's timedemo does not wait for it, so the tests never
+showed this. Now `VGA_RETRACE_HZ` (70, board header) makes the bits follow the clock
+when the port is read. Built and flashed with line tracking and cap 10: Dave plays
+well (judged by hand, speed and sprites). No automated test covers it, and Doom
+was not run again on this build.
 
 Found on the way:
 

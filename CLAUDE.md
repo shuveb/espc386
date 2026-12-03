@@ -60,7 +60,7 @@ Upstream files the port edits (re-check these after a pull):
   `REDRAW_PARTIAL` and `REDRAW_DIRECT` blocks in `redraw()`.
 - `vga.c` — in `vga_graphic_refresh()` the `VGA_GRAPHIC_FPS_CAP` block and the
   `VGA_LINES` blocks (changed-line drawing); `vga: mode` log line in `vga_refresh()`
-  (`VGA_LOG_MODE`); font sum in `vga_text_refresh()` (redraw when the font changes);
+  (`VGA_LOG_MODE`); the `VGA_RETRACE_HZ` block in the 3DAh read; font sum in `vga_text_refresh()` (redraw when the font changes);
   the cursor's cell is drawn only when the cursor changes;
   `vga_text_refresh()` passes the lines it drew on to the redraw callback
   (and does not call it when nothing changed) instead of always the whole screen.
@@ -190,10 +190,15 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   old path), and `vga_task` runs at priority 1 (at 0 it shares the core with the
   idle task tick for tick). Reading the whole picture from PSRAM every frame costs the
   emulator over 10%. Graphics modes are looked at at most `VGA_GRAPHIC_FPS_CAP` (10)
-  times a second. `VGA_LINE_TRACK` (draw and push only lines whose video memory
-  changed; its buffers come from the PSRAM heap, `malloc()` here only has the
-  internal heap) is **off in the board header since 2026-12-03**: games showed stale
-  pixels, see "Stale pixels" in `PERFORMANCE.md`. Every look draws the whole picture.
+  times a second, and only lines whose video memory changed are drawn and pushed
+  (`VGA_LINE_TRACK`; its buffers come from the PSRAM heap, `malloc()` here only has
+  the internal heap; each line is drawn from the kept copy of its bytes). Without
+  it Doom is 23% slower.
+- **The vertical retrace at port 3DAh follows the clock** (`VGA_RETRACE_HZ` 70, board
+  header). Upstream moves it on in `vga_step()`, which is called per slice drawn;
+  with little drawn it came about 25 times a second and games that wait for it
+  (Dangerous Dave) ran in slow motion. Doom's timedemo does not show this: check
+  game pacing by hand after video changes.
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
