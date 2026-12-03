@@ -51,7 +51,7 @@ Upstream files the port edits (re-check these after a pull):
 
 - `esp/main/CMakeLists.txt` — extra source files, the `USE_FAST` option, `-O3` for the
   HDMI driver.
-- `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT (branch `jit`): `USE_FAST=jit`,
+- `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT: `USE_FAST=jit`,
   `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
@@ -151,9 +151,11 @@ reads `tiny386.ini` from it. In the ini, a path starting with `/` is a file; a b
   and is **not committed**: it holds Phil's Computer Lab DOS Benchmark Pack 1.6 without
   Quake (19 MB, too big) in `C:\DOSBENCH`, TOPBENCH 0.40c in `C:\TOPBENCH`, and six
   small games in `C:\GAMES` (shareware episodes, demos and freeware; list and start
-  commands in `C:\GAMES\README.TXT`, sources in `dos/SOURCES.md`; not yet tried on the
-  board). The script needs `7zz` (`brew install sevenzip`). Run
-  `build-hd.sh` once on a new checkout before `build-image.sh`. The geometry must stay
+  commands in `C:\GAMES\README.TXT`, sources in `dos/SOURCES.md`; Dangerous Dave has been
+  played on the board, the others not yet tried). The script needs `7zz` (`brew install sevenzip`). Run
+  `build-hd.sh` once on a new checkout before `build-image.sh`, and again whenever
+  `build-hd.sh` changes (a pull or merge does not rebuild the image: on 2026-12-03 the
+  games were missing on the board for that reason). The geometry must stay
   16 heads / 63 sectors (what tiny386's IDE reports). Flash has under 1 MB left after it.
 - The board uses its own partition table, `esp/partitions_olimexp4pc.csv`: upstream's
   4 MB `vmlinux.bin` partition is dropped and `storage` is 14 MB at 0x200000. Booting a

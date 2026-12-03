@@ -45,7 +45,7 @@ made no difference or made things worse.
 | 14 | 2026-12-02 | 13 + partial redraw: the text renderer reports the lines it drew on, `redraw()` pushes only those slices | 57.70 | 64.78 | kept: FPU +15%, video task 46% → 7% of core 0 |
 | 14b | 2026-12-02 | Same build, second boot | 58.81 | 64.94 | repeat |
 | 15 | 2026-12-02 | 14 + graphics cap 10, changed-line drawing, font check in text mode | ~59 | ~66 | no effect on Landmark; see "Graphics modes" |
-| 16 | 2026-12-02 | 15 + `USE_FAST=jit`: native code for hot blocks (SLJIT), code in PSRAM (branch `jit`, `JIT_HOT` 64; `jit-04`) | 94.36 | 102.97 | **+60% CPU, +56% FPU** over 15; one run |
+| 16 | 2026-12-02 | 15 + `USE_FAST=jit`: native code for hot blocks (SLJIT), code in PSRAM (`JIT_HOT` 64; `jit-04`) | 94.36 | 102.97 | **+60% CPU, +56% FPU** over 15; one run |
 
 Readings taken by hand (Landmark started from the keyboard through `DOSBENCH.BAT`):
 
@@ -183,7 +183,7 @@ scenes are heavier) and are not comparable with the tables above.
 | w02 | + conversion four pixels a step, word writes (`HDMI_CONVERT_WORDS`) | 10 | 1213 | 12.12 |
 | x01 | same + a timed extra pass reading the source (diagnostic) | 10 | 1213 | 12.12 |
 | c01 | + changed columns of each line only | 10 | 1179 | 12.47 |
-| base-d1, base-d2 | same, at tiny386 `3fde2b0` (`USE_FAST=y`, worktree `jit`) | 10 | 1178, 1177 | 12.48, 12.49 |
+| base-d1, base-d2 | same, at tiny386 `3fde2b0` (`USE_FAST=y`) | 10 | 1178, 1177 | 12.48, 12.49 |
 | jit-d1, jit-d2 | `USE_FAST=jit` (native code for hot blocks, `JIT_HOT` 64) | 10 | 1202, 1196 | 12.23, 12.29 |
 | pd-d1 | `USE_FAST=pd` (pre-decoding alone) | 10 | 1116 | 13.17 |
 | jit-d3, jit-d4 | `USE_FAST=jit` after the review fixes, with counters (`sysmon:   jit`) | 10 | 1204, 1193 | 12.21, 12.32 |
@@ -279,7 +279,7 @@ step, in the driver and in the flush (one line; the logs above have the old two)
 The Landmark figures of row 15 are from before `REDRAW_DIRECT` and the later
 changes; not re-run.
 
-Run on the board on 2026-12-03, on top of the `jit` branch work with `USE_FAST=y`:
+Run on the board on 2026-12-03, with the JIT work merged, built with `USE_FAST=y`:
 
 | Run | Build | Realtics | Frames/s |
 |---|---|---|---|
