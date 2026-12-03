@@ -8,3 +8,6 @@ dos/storage_root/hd.img
 
 # working plans and notes for the current round of work
 .plans/
+
+# Python's cache (dos/tools/)
+__pycache__/

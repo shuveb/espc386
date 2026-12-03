@@ -115,8 +115,9 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
   Landmark +60%, Doom no gain: `PERFORMANCE.md`), `n` = plain interpreter (`i386.c`). The port added
   this option to `esp/main/CMakeLists.txt`; it defaults to `y` for `olimexp4pc` and `n`
   for other boards, and CMake caches it per build directory. Pre-decoding gave no gain
-  on this board and takes about 3 MB of the emulator's PSRAM pool, so `PSRAM_ALLOC_LEN`
-  is 24 MB with `pd` and 20 MB otherwise. Measurements are in `PERFORMANCE.md`.
+  in Landmark on this board but is 5% faster than `y` in Doom (13.17 against 12.48
+  frames/s, one run, 2026-12-02); it takes about 3 MB of the emulator's PSRAM pool, so
+  `PSRAM_ALLOC_LEN` is 24 MB with `pd` and 20 MB otherwise. Measurements are in `PERFORMANCE.md`.
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
