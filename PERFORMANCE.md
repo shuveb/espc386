@@ -32,8 +32,8 @@ made no difference or made things worse.
 | 04 | 2026-12-02 | 02 + `PC_STEP_COUNT` 512 → 2048 (guest instructions per device-update round) | 54.96 | ~52 | see 04b |
 | 04b | 2026-12-02 | Same build as 04, second boot | 52.95 | ~54 | no effect (04 was noise), reverted |
 | 05 | 2026-12-02 | 02 + `PC_STEP_COUNT` 8192 | 55.74 | ~52 | within noise, not kept |
-| 06 | 2026-12-02 | Fast path without pre-decoding (`USE_FAST=y`), `PC_STEP_COUNT` 2048 | 54.63 | 58.02 | same CPU as pre-decoding, FPU +10%, 3 MB less memory; not adopted yet (see open questions) |
-| 02e | 2026-12-02 | Build 02 again after the experiments (this is what is flashed) | ~54 | ~52 | repeat |
+| 06 | 2026-12-02 | Fast path without pre-decoding (`USE_FAST=y`), `PC_STEP_COUNT` 2048 | 54.63 | 58.02 | same CPU as pre-decoding, FPU +10%, 3 MB less memory; adopted in build 08 |
+| 02e | 2026-12-02 | Build 02 again after the experiments | ~54 | ~52 | repeat |
 | 07 | 2026-12-02 | 02 + FreeRTOS resource monitor (`sysmon.c`, run-time stats on, report every 10 s) | ~52 | ~52 | no measurable cost, kept |
 | 08 | 2026-12-02 | Fast path without pre-decoding (`USE_FAST=y`), pool 24 → 20 MB | ~57 | 56.26 | kept: no CPU loss, 4 MB more free heap |
 | 09 | 2026-12-02 | 08 + HDMI driver skips slices whose pixels hash the same as last time | 58.27, ~54, 59.17 | 56.3–56.7 | no effect on the score (three boots); kept, it saves the conversion |
@@ -44,7 +44,7 @@ made no difference or made things worse.
 | 13b | 2026-12-02 | Same build, second boot | 49.99 | 49.35 | repeat |
 | 14 | 2026-12-02 | 13 + partial redraw: the text renderer reports the lines it drew on, `redraw()` pushes only those slices | 57.70 | 64.78 | kept: FPU +15%, video task 46% → 7% of core 0 |
 | 14b | 2026-12-02 | Same build, second boot | 58.81 | 64.94 | repeat |
-| 15 | 2026-12-02 | 14 + graphics cap 10, changed-line drawing, font check in text mode (this is what is flashed) | ~59 | ~66 | no effect on Landmark; see "Graphics modes" |
+| 15 | 2026-12-02 | 14 + graphics cap 10, changed-line drawing, font check in text mode | ~59 | ~66 | no effect on Landmark; see "Graphics modes" |
 | 16 | 2026-12-02 | 15 + `USE_FAST=jit`: native code for hot blocks (SLJIT), code in PSRAM (branch `jit`, `JIT_HOT` 64; `jit-04`) | 94.36 | 102.97 | **+60% CPU, +56% FPU** over 15; one run |
 
 Readings taken by hand (Landmark started from the keyboard through `DOSBENCH.BAT`):
@@ -85,9 +85,9 @@ What was found on the way:
 - With partial redraw the FPU score rose from about 56 to 65 while the CPU score stayed
   where it was at 6 frames/s. Not explained.
 
-Partial redraw only helps text modes. In graphics modes the renderer still draws and
-`redraw()` still reads the whole picture every frame (only the conversion is skipped
-for unchanged slices). Measured in the next section.
+Partial redraw only helps text modes. Up to build 14, in graphics modes the renderer
+drew and `redraw()` read the whole picture every frame (only the conversion was
+skipped for unchanged slices). Measured and changed in the next section.
 
 ## Graphics modes
 
@@ -102,7 +102,8 @@ DOOMFPS1' SHOW='timed|FPS' WAIT=290 dos/bench.sh <label>
 ```
 
 Doom frames/s = 35 x 2134 / realtics (`DOOMFPS1` prints it). The display rate is the
-`sysmon:   video` line's slices pushed / 32 / 10 s while the demo runs. The cap is
+`sysmon:   video` line's slices pushed / 32 / 10 s while the demo runs (slice path
+only; from `VGA_LINE_TRACK` on it is the `graphics` line's pictures looked at / 10 s). The cap is
 `VGA_GRAPHIC_FPS_CAP` in `board_olimexp4pc.h`: `vga_graphic_refresh()` returns without
 drawing when the last picture is younger than that. All rows 2026-12-02, build 14 plus
 the cap.
@@ -134,8 +135,8 @@ the cap.
 
 `VGA_LINE_TRACK` (board header, code in `vga_graphic_refresh()`): the bytes of video
 memory each line was drawn from are kept; a line whose bytes are the same is neither
-drawn nor pushed, and `redraw()` gets only the range of lines drawn (nothing for an
-unchanged picture). 256-colour lines have their own loop without the per-pixel
+drawn nor pushed, and `redraw()` got only the range from the first to the last line drawn (nothing for
+an unchanged picture; later one call per run of lines, with columns: see below). 256-colour lines have their own loop without the per-pixel
 `switch`, and the second copy of a doubled line is copied from the first. Same Doom
 run (full `demo3`); "lines" is lines drawn per second out of 400 a picture.
 
@@ -261,6 +262,45 @@ of a run of lines); `lcd_draw_lines()` converts only those. `BIG=1` was added to
   Doom makes only 3.2 pictures a second there and the video task takes 10% of its
   core: at full size the emulated CPU is the limit and video work is not.
 - Mid-demo frames of both views looked at (v02, v03): picture correct.
+- The small view is about 150 pixels wide but 220–420 are converted per line on
+  average: a run of lines takes the widest span of its lines, and the status bar
+  changes too.
+
+**After review.** A review of the code above found two
+faults in `vga_graphic_refresh()`, both fixed: the search for the first and last
+changed byte had no bounds, and the emulated CPU writing video memory at the same
+moment could send it past the line (memory overwritten); and when the pattern of
+repeated rows changed, lines repeating a row could keep old pixels. A failed
+allocation for line tracking and a failed cache flush are now logged. `bench.sh` exits
+with an error when `UNTIL` is never seen (2), when no score can be read (3) or when
+the capture fails, and removes an old frame of the same label first. The
+`sysmon:   video` line now reads calls, lines, thousand pixels, time in the video
+step, in the driver and in the flush (one line; the logs above have the old two).
+The Landmark figures of row 15 are from before `REDRAW_DIRECT` and the later
+changes; not re-run.
+
+Run on the board on 2026-12-03, on top of the `jit` branch work with `USE_FAST=y`:
+
+| Run | Build | Realtics | Frames/s |
+|---|---|---|---|
+| r01 | review fixes, small view | 1175 | 12.51 |
+| r02 | review fixes, full-size view (`BIG=1`) | 4542 | 3.24 |
+
+Same speed as before the fixes (12.47 and 3.21; the other session's base runs gave
+12.48). No `vga: no memory` or flush error in the logs; a mid-demo frame (r03) is
+correct, and that run, made with an `UNTIL` that never matches, exited 2 as meant.
+
+**Stale pixels: changed-line drawing switched off (2026-12-03).** In Dangerous Dave
+small objects (bullets) left pixels behind and sprites sometimes looked wrong. A
+likely cause, found by reading the code and not yet reproduced: a line's bytes are
+copied for the comparison first and the line is then drawn from live video memory,
+which the emulated CPU may have changed in between; if the game then restores the
+old bytes before the next look, the line compares equal and the screen keeps what
+was drawn. Drawing from the kept copy would close that. Until it is fixed and
+checked, `VGA_LINE_TRACK` is commented out in the board header: every look (still at
+most 10 a second) draws and converts the whole picture. Not measured with Doom on
+this build; without line tracking it gave about 12.0 frames/s against 12.5. Whether
+the artefacts are gone on this build is not yet confirmed.
 
 Found on the way:
 
@@ -301,7 +341,8 @@ and is invisible here.
   shift tried), time since boot.
 - Why the FPU score drops with the fast path (74.6 with the plain interpreter, 56–65
   with it).
-- Where the 39 ms of a graphics frame outside `lcd_draw()` goes (drawing or the copy).
+- Never separated before both were removed: how the 39 ms of a graphics frame outside
+  `lcd_draw()` split between drawing and the copy.
 
 ## Ideas not tried yet
 
@@ -316,5 +357,5 @@ and is invisible here.
   board; not measured (Windows 3.x would be the test).
 - A smaller HDMI mode, to cut the DMA read-out of the frame buffer (166 MB/s); 30 Hz is
   ruled out because few monitors accept it.
-- `FULL_UPDATE` off means a program that reloads the font while text is on screen keeps
-  the old glyphs until those cells change; not seen yet, check if a program looks wrong.
+- Text mode: a reloaded font shows up to eight refreshes late (the font is summed
+  every eighth refresh); shorten if a program looks wrong.

@@ -170,7 +170,8 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   writes are corrupted.
 - **The DPI frame buffer must be RGB888.** RGB565-in/RGB888-out conversion in the DSI
   bridge gives a solid blue screen. The emulator renders RGB565 800x600 into its own
-  buffer; `lcd_draw()` in `lcd_hdmi_lt8912b.c` converts and centres it in 1280x720.
+  buffer; `lcd_draw_lines()` (`lcd_draw()` on the old slice path) in
+  `lcd_hdmi_lt8912b.c` converts and centres it in 1280x720.
 - Link settings are Olimex's: 1280x720@60, 80 MHz pixel clock from `PLL_F160M`, 2 lanes at
   1500 Mbps, `disable_lp`. The IDF version (5.5.5 vs 6.0.3) makes no difference.
 - With `REDRAW_DIRECT` (set in the board header) `redraw()` passes the changed lines to
@@ -182,13 +183,15 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   path is used: `lcd_draw()` once per slice with `y_start = LCD_WIDTH / NN * i`
   (`FB_SLICES` must equal `NN`, 32), skipping slices whose hash is unchanged.
 - Video is tuned for the emulated CPU's speed, see "Video work and the emulated CPU" in
-  `PERFORMANCE.md`: `FULL_UPDATE` is off, `redraw()` pushes only the slices the text
-  renderer drew on (`REDRAW_PARTIAL`, `REDRAW_DIRECT`), and `vga_task` runs at priority 1 (at 0 it shares the core with the
+  `PERFORMANCE.md`: `FULL_UPDATE` is off, `redraw()` pushes only the lines the text
+  renderer drew on (`REDRAW_DIRECT`; `REDRAW_PARTIAL` did the same by slices on the
+  old path), and `vga_task` runs at priority 1 (at 0 it shares the core with the
   idle task tick for tick). Reading the whole picture from PSRAM every frame costs the
   emulator over 10%. Graphics modes are looked at at most `VGA_GRAPHIC_FPS_CAP` (10)
-  times a second, and only lines whose video memory changed are drawn and pushed
-  (`VGA_LINE_TRACK`; its buffers come from the PSRAM heap, `malloc()` here only has
-  the internal heap).
+  times a second. `VGA_LINE_TRACK` (draw and push only lines whose video memory
+  changed; its buffers come from the PSRAM heap, `malloc()` here only has the
+  internal heap) is **off in the board header since 2026-12-03**: games showed stale
+  pixels, see "Stale pixels" in `PERFORMANCE.md`. Every look draws the whole picture.
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
@@ -219,8 +222,10 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
 
 - **Resource monitor:** `esp/main/sysmon.c` prints `sysmon:` lines on the serial console
   every `SYSMON_PERIOD_MS` (10 s, board header): CPU per task as a percent of one core,
-  stack headroom, internal and PSRAM heap, and a `video` line (slices pushed and
-  converted, time in the video step). It needs the FreeRTOS run-time stats options
+  stack headroom, internal and PSRAM heap, a `video` line (calls into the HDMI
+  driver, lines and pixels converted, time in the video step, in the driver and in
+  its cache flush) and a `graphics` line (pictures looked at, drawn whole, lines
+  drawn). It needs the FreeRTOS run-time stats options
   set in `sdkconfig.olimexp4pc`. FreeRTOS only updates a task's counter when the task is
   switched out, so the emulator task (which never yields) would read 0; `sysmon.c`
   credits each core's unaccounted time to the highest-priority runnable task pinned
@@ -229,7 +234,8 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
 
 - **Graphics speed: `dos/doombench.sh <label>`** runs a 420-tick Doom timedemo through
   `bench.sh` and prints the frames per second; under 1.5 minutes a run, repeats
-  within 0.05 frames/s. `FULL=1` plays the whole demo. `BIG=1` uses the full-size view at high detail
+  within 0.05 frames/s. It exits non-zero when the demo does not finish or no score
+  can be read (`bench.sh`: 2 timeout, 3 no score). `FULL=1` plays the whole demo. `BIG=1` uses the full-size view at high detail
   (3.2 frames/s: the emulated CPU is the limit there, not video). `bench.sh` takes `RUN`, `SHOW`,
   `UNTIL` and `ADD_C` (one or more `file:DOS path`) for other programs. The `sysmon:   graphics` line gives looks
   and lines drawn. Results in `PERFORMANCE.md`, "Graphics modes".
