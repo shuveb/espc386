@@ -9,7 +9,8 @@
 # card is exFAT and has the room), puts files into them and deletes everything
 # it made (names start with ZZT).  The PC on the board is reset at the end.
 # Drives A: and B: are used on the way (the built-in boot floppy goes into A:)
-# and get back what they held; C: and D: are not changed.
+# and get back what they held; C: and D: are not changed.  The settings
+# (picture size, volume ...) are changed too and get back what they were.
 B=${1:-http://espc386.local}
 cd "$(dirname "$0")/.." || exit 2
 for tool in curl mcopy mtype cmp; do
@@ -67,12 +68,24 @@ curl -s -m 10 -o /dev/null "$B/api/state" || { echo "no answer from $B"; exit 2;
 # what is in A: and B: now, to put back at the end
 drive_image() { curl -s -m 10 "$B/api/state" | grep -o "\"$1\":{\"image\":[^,]*" | sed 's/.*"image"://'; }
 was_a=$(drive_image a); was_b=$(drive_image b)
+# the settings as they are now, as a body for POST /api/settings
+settings_now() { curl -s -m 10 "$B/api/settings" | tr '{' '\n' | sed -En 's/^"key":"([a-z_]*)".*"type":"[a-z]*","value":("[^"]*"|[0-9]*),.*/"\1":\2/p' | paste -sd, -; }
+was_settings="{$(settings_now)}"
+# (all four, or none: half of them put back would look like a restore)
+case "$was_settings" in
+*scale*filter*gfx_fps*volume*) ;;
+*) echo "the board's settings could not be read ($was_settings): they will not be put back"; was_settings="{}" ;;
+esac
 restore() {
 	# (also after Ctrl-C or a failure half-way; an image still being made
 	# cannot be deleted and stays: the next run sweeps it)
 	# (the drives first: an image of the test that is in one cannot be swept)
 	[ -n "$was_b" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_b}" "$B/api/drive/b"
 	[ -n "$was_a" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_a}" "$B/api/drive/a"
+	if [ "$was_settings" != "{}" ]; then
+		[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -d "$was_settings" "$B/api/settings")" = 200 ] ||
+			echo "THE SETTINGS WERE NOT PUT BACK: they were $was_settings"
+	fi
 	sweep
 	rm -rf "$tmp"
 }
@@ -87,6 +100,50 @@ cp "$tmp/body" "$tmp/state"
 t 200 GET /; t 200 GET /app.js; t 200 GET /app.css
 t 404 GET /nothing-here
 t 200 POST /api/time -d '{"local":"'"$(date +%Y-%m-%dT%H:%M:%S)"'"}'
+
+# settings: in force at once, stored, refused when the value is none of the
+# setting's (the picture is never stretched: there is no such size)
+t 200 GET /api/settings; has '"key":"scale"'; has '"key":"filter"'; has '"key":"gfx_fps"'; has '"key":"volume"'; has '"picture":"'
+t 200 POST /api/settings -d '{"scale":"4:3","filter":"sharp","gfx_fps":20,"volume":35}'
+has '"value":"4:3"'; has '"value":"sharp"'; has '"value":20'; has '"value":35'
+sleep 1     # (the display task takes the view up at its next refresh)
+t 200 GET /api/settings; has 'shown 960x720'
+t 200 POST /api/settings -d '{"scale":"square"}'; has '"value":"square"'; has '"value":35'
+sleep 1
+t 200 GET /api/settings
+shown=$(sed -n 's/.*"picture":"\([0-9]*\)x\([0-9]*\) shown \([0-9]*\)x\([0-9]*\)".*/\1 \2 \3 \4/p' "$tmp/body")
+# the same shape as the PC's picture (to the four pixels the width is rounded
+# to), and all of the height or of the width
+set -- $shown
+if [ $# = 4 ]; then
+	[ $(( $3 * $2 - $1 * $4 )) -ge $(( -4 * $2 )) ] && [ $(( $3 * $2 - $1 * $4 )) -le $(( $1 )) ] ||
+		bad "square pixels: $1x$2 shown $3x$4 is another shape"
+	[ "$4" = 720 ] || [ "$3" -ge 1276 ] || bad "square pixels: $3x$4 fills neither the height nor the width"
+else
+	bad "no picture size in $(head -c 300 "$tmp/body")"
+fi
+t 400 POST /api/settings -d '{"scale":"stretch"}'
+t 400 POST /api/settings -d '{"volume":101}'
+t 400 POST /api/settings -d '{"volume":"80"}'
+t 400 POST /api/settings -d '{"gfx_fps":0}'
+t 400 POST /api/settings -d '{"nothing":1}'
+t 400 POST /api/settings -d '{"volume":50.5}'            # whole numbers only
+t 400 POST /api/settings -d '{"gfx_fps":1e1}'
+t 400 POST /api/settings -d '{"volume":-1}'
+t 400 POST /api/settings -d '{"gfx_fps":31}'
+t 400 POST /api/settings -d '{"scale":1}'
+t 400 POST /api/settings -d '{"scale":null}'
+# one bad value, the last looked at: the good ones before it are not taken
+t 400 POST /api/settings -d '{"scale":"4:3","volume":101}'; has 'Not a value for volume'
+t 400 POST /api/settings -d '{"scale":"4:3","volume":true}'
+t 200 GET /api/settings; has '"key":"scale"[^}]*"value":"square"'; has '"key":"volume"[^}]*"value":35,'
+t 200 POST /api/settings/defaults; has '"value":"1x"'; has '"value":"smooth"'; has '"value":10'; has '"value":80'
+sleep 1
+t 200 GET /api/settings
+case $(cat "$tmp/body") in *'"picture":"'"${1}x${2} shown ${1}x${2}"'"'*) pass=$((pass + 1)) ;; *) bad "actual size: not ${1}x${2} shown as it is" ;; esac
+# back to what the user had
+t 200 POST /api/settings -d "$was_settings"
+[ "{$(settings_now)}" = "$was_settings" ] && pass=$((pass + 1)) || bad "the settings are not back as they were ($was_settings)"
 
 # built-in images: read-only, and locked while in a drive
 t 409 GET '/api/fs/builtin/FREEDOS.IMG?path=/'

@@ -2,7 +2,8 @@
 
 Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.3,
 32 MB PSRAM, 16 MB flash, HDMI via LT8912B, no WiFi), booting DOS from on-board flash,
-with a disk manager (on-screen menu and web page) for floppy and hard disk images.
+with a disk manager (on-screen menu and web page) for floppy and hard disk images, and
+settings (picture size on HDMI, volume) changed from the same two places.
 
 ## Layout
 
@@ -20,7 +21,9 @@ with a disk manager (on-screen menu and web page) for floppy and hard disk image
   - `build-bootsect.sh` → `storage_root/fat16bs.bin` and `fat32bs.bin` (FreeDOS's FAT16
     and FAT32 boot sectors, for the board's bootable hard disk images; committed, needs
     `nasm` to rebuild).
-  - `tools/` — `mkfat16-test.sh` (host test of the image formatter), `webapi-test.sh`
+  - `tools/` — `mkfat16-test.sh` (host test of the image formatter), `scale-test.sh`
+    (host test of the HDMI picture scaler), `settings-test.sh` (host test of the
+    settings store, with a stand-in for NVS), `webapi-test.sh`
     (the HTTP API against a running board), `lbatest/` (a DOS program that checks
     sectors past 4 GB of a disk), benchmark helpers.
   - `downloads/` (ignored) — original archives; URLs and checksums in `SOURCES.md`.
@@ -51,7 +54,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
 `esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
 `dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
@@ -69,7 +72,8 @@ Upstream files the port edits (re-check these after a pull):
 - `misc.c`, `misc.h` — `emulink_floppy_drives()` (`fd_always`: the BIOS is told both
   floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
   attach closes the file on a bad size and aborts a transfer in progress.
-- `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`.
+- `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`;
+  `i2s_set_volume()` (the codec handle is a file-level variable for it).
 - `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT: `USE_FAST=jit`,
   `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks; under `USE_DISKMGR` flash
@@ -80,7 +84,7 @@ Upstream files the port edits (re-check these after a pull):
 - `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`; keys go
   through `KBD_EVENT` (to the overlay when it is open); `usb_task` stack from
   `SLOW_TASK_STACK_CAPS`.
-- `esp/main/esp_main.c` — `sysmon_start()` call; `REDRAW_NO_SLICE_DELAY`,
+- `esp/main/esp_main.c` — `sysmon_start()` and `settings_init()` calls; `REDRAW_NO_SLICE_DELAY`,
   `REDRAW_PARTIAL` and `REDRAW_DIRECT` blocks in `redraw()`; the `USE_DISKMGR` and
   `USE_ETH` blocks (`diskmgr_*` calls, `diskmgr_poll()` in the loop, `[esp]` network keys,
   `eth_start()`), `emu_clock_skip()` in `get_uticks()`, the `EXTMEM_FROM` blocks
@@ -90,7 +94,10 @@ Upstream files the port edits (re-check these after a pull):
   (`VGA_LOG_MODE`); the `VGA_RETRACE_HZ` block in the 3DAh read; font sum in `vga_text_refresh()` (redraw when the font changes);
   the cursor's cell is drawn only when the cursor changes;
   `vga_text_refresh()` passes the lines it drew on to the redraw callback
-  (and does not call it when nothing changed) instead of always the whole screen.
+  (and does not call it when nothing changed) instead of always the whole screen;
+  `VGA_PICTURE_HOOK` (both refresh functions tell the display driver which part of the
+  buffer the video mode fills) and `VGA_GRAPHIC_FPS_VAR` (the cap read from a
+  variable): see "Settings".
 - `esp/dependencies.lock` — rewritten by every build; not a real change, left uncommitted
   (the submodule is set to `ignore = dirty` for this reason).
 
@@ -208,7 +215,7 @@ and `tiny386.ini` keep upstream's name; the default host name is `espc386`
 (`http://espc386.local`; mDNS names ignore case, so `ESPC386.local` is the same).
 
 - **Overlay** (`overlay.c`): Ctrl+Alt+F12 on the USB keyboard pauses the PC and opens a
-  text menu on HDMI (drives, image picker, create hard disk image, reset, back to the
+  text menu on HDMI (drives, image picker, create hard disk image, settings, reset, back to the
   ini's drives, the web address). Keyboard only. The picker walks the card's folders
   (Enter or Right on a `<DIR>` line, Backspace, Left or `..` to go up); it only
   chooses: folders are made, moved and deleted from the web page or the console. The PC's clock does not count the
@@ -227,7 +234,8 @@ and `tiny386.ini` keep upstream's name; the default host name is `espc386`
   ones the menus offer), `dm mkdir <folder id>`, `dm rmdir <folder id>` (full ids: `hdd/DOS`; empty only),
   `dm move <from id> <to id>`, `dm format erase [exfat|fat32]` (an unreadable card
   only), `dm key ctrl+alt+f12 up down enter esc ...`
-  (keys as from the USB keyboard), `dm type <text>\r`, `dm heap`.
+  (keys as from the USB keyboard), `dm type <text>\r`, `dm heap`, `dm set`,
+  `dm set <key> <value>`, `dm set defaults` (the settings).
 
 How it works, and what to keep in mind when changing it:
 
@@ -342,8 +350,8 @@ How it works, and what to keep in mind when changing it:
   card is never formatted (409), so a FAT32 card that should become exFAT is
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
-- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (187
-  checks with an exFAT card with 4.4 GB free, folders, moves and renames among them: it also uploads, whole and in parts,
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (211
+  checks with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
   card the only format request with `erase` in it names a file system that is
@@ -408,6 +416,94 @@ than 160 images, a list that is cut.
 **Also not checked:** DOS reading an image from the card that it did not boot from,
 and game pacing after the overlay closes.
 
+## Settings
+
+What the user changes while the PC runs, from the overlay ("Settings..."), the web
+page's Settings tab and `dm set` on the console. `esp/main/settings.c` holds them (a
+table of key, label, help text, values; `settings.h`): **a new setting is an id in
+`settings.h`, a line in that table and a case in `apply()`**, and the overlay, the API
+(`GET`/`POST /api/settings`, `API.md`) and the page show whatever the table has. Add it
+to the page's mock too (`esp/web/mock/api.mjs`, `SETTINGS`: the help texts are copied
+there) and to `API.md`'s sample. The table is checked when the board starts
+(`check_table()`: a mistake aborts with its place in the log), and the overlay's page
+has room for `SET_HELP_LINES` (7) lines of help under the list: a build fails when
+more settings leave less. A list's value is its place in the list and that is what
+NVS holds, so lists grow at the end only. Stored in NVS
+(namespace `settings`), read by `settings_init()` after `diskmgr_init()`.
+`dos/tools/settings-test.sh` builds `settings.c` on the Mac against a stand-in NVS
+(defaults, steps, parsing, storing, a store or a codec that fails).
+
+| Key | Values | Default | What |
+|---|---|---|---|
+| `scale` | `1x`, `4:3`, `square` | `1x` | Picture size on HDMI |
+| `filter` | `sharp`, `smooth` | `smooth` | How a scaled picture is made |
+| `gfx_fps` | 5 to 30 | 10 | Looks at a graphics picture a second (`VGA_GRAPHIC_FPS_CAP` is the default) |
+| `volume` | 0 to 100 | 80 | ES8311 output; 0 mutes |
+
+Rules, and what to keep in mind:
+
+- **Every setting is in force at once**, without a PC reset. One that cannot be
+  (memory size, CPU) would need its own handling; none is there yet.
+- **The picture is never stretched out of shape.** `1x` is the picture as before
+  (800x600 buffer, a pixel for a pixel, centred). `4:3` scales the video mode's part of
+  the buffer to 960x720, the shape a PC monitor gives every mode. `square` scales it as
+  far as it goes with the shape of the picture as vga.c draws it (640x400 to 1152x720,
+  720x400 text to 1280x711, 640x350 to 1280x700: the width stops those two). vga.c
+  draws 320x200 and 640x200 modes as 640x400, so `square` gives a 640x200 mode
+  pixels twice as high as wide. Do not add a size that fills the frame by changing
+  the shape.
+- `settings_set()` puts a value in force; `settings_save()` writes NVS. The overlay
+  saves when its settings page is left, so that a held key does not write flash at
+  every step (a flash write can delay the HDMI frame interrupt: "Blue flashes"). The
+  API and the console save with every request; the page sends a slider once it rests.
+  A value the sound chip did not take is `SET_ERR_DEVICE` (500 from the API, a
+  message in the overlay); the value is the setting's all the same.
+- Scaling is `hdmi_scale.c` (no IDF in it; `dos/tools/scale-test.sh` builds it on the
+  Mac and checks every mode's size, that every size from 160x100 to 800x600 gets a
+  place the scaler takes, both filters against a floating-point reference, and that
+  pushing only changed parts gives the same frame as pushing all). vga.c
+  tells the driver where the video mode's picture is in the 800x600 buffer
+  (`VGA_PICTURE_HOOK`, `lcd_set_picture()`); `lcd_draw_lines()` maps the changed lines
+  and columns to the part of the frame they reach. `smooth` is area averaging with
+  weights in 32nds (a destination pixel is the mean of what it covers: even widths,
+  no blur inside a pixel), `sharp` is nearest pixel.
+- **A new view is taken up only by the task that draws** (`lcd_view_sync()`): the
+  display task before each refresh and when vga.c reports another picture size
+  (`lcd_set_picture()`), or the overlay (in `show()` and on its settings page) while
+  it keeps the display task out. It clears the frame and everything is drawn again
+  (the display task: `pc->full_update = 2`; the overlay pushes its whole buffer).
+  Other tasks only say what they want (`lcd_view_set()`). **The clear is flushed 16
+  lines at a time** (`hdmi_clear()`): the cache write-back runs with interrupts off,
+  and the whole frame in one call could hold up the frame interrupt ("Blue
+  flashes"). A size the scaler cannot do, or no memory for it, shows the picture 1:1,
+  logs it once and says so in `lcd_view_describe()`.
+- The overlay's window lies in the 800x600 buffer, so a scaled view must have it on
+  show: `lcd_view_hold()` makes the view the whole buffer while the menu is open if
+  the video mode's picture does not contain the window (512x352: 400-line text,
+  640x400 and 640x480 contain it; 640x350, 350-line text and anything smaller do
+  not, and are shown smaller while the menu is open).
+- Scaled pictures cost more driver time, in proportion to the pixels written to the
+  PSRAM frame buffer (2.25 times for 640x480 at `4:3`). **Not measured** (the user
+  asked for no benchmarks, 2026-12-04): Doom with `4:3` or `square`, and `gfx_fps`
+  above 10. `bench.sh` and `doombench.sh` do not write NVS (only `flash.sh` does), so
+  they run with the stored settings: `dm set defaults` before a benchmark.
+
+Checked on the board (2026-12-04, after the review of this change): `scale` 1x, 4:3
+and square in text mode and in Windows 3.11's 640x480, both filters, changed from
+the API, the console, the overlay and the page in a browser; values kept over a
+reset; the overlay's menu and settings page in scaled views, its "Now:" line
+following a change at once; `webapi-test.sh` 211 of 211; `scale-test.sh`,
+`settings-test.sh`, the page's tests against the mock (389 checks). Late HDMI
+frames: none in 30 view changes in a row (each with an NVS save), none in 110 s idle
+in `1x` and 110 s in `4:3`. One late frame now and then at other times (at 2.8 s
+after reset on most starts; once at 11.6 s, 15.9 s, 60.7 s and 80.2 s in five
+runs, the last in an idle stretch): not tied to a view change, not looked into.
+**Not checked:** the volume by ear (also 0 at start), a 320x200 game or a switch
+between text and graphics in a scaled view, the overlay over a mode smaller than
+its window (the `lcd_view_hold()` path), a view changed from the web while the
+overlay is open, a codec or NVS failure on the board (`settings-test.sh` only), no
+memory for the scaler.
+
 ## Internal RAM
 
 The 512 KB L2 cache leaves 256 KB of internal RAM, and the firmware's own code and data
@@ -458,7 +554,8 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
 - **The DPI frame buffer must be RGB888.** RGB565-in/RGB888-out conversion in the DSI
   bridge gives a solid blue screen. The emulator renders RGB565 800x600 into its own
   buffer; `lcd_draw_lines()` (`lcd_draw()` on the old slice path) in
-  `lcd_hdmi_lt8912b.c` converts and centres it in 1280x720.
+  `lcd_hdmi_lt8912b.c` converts and centres it in 1280x720, or scales the video mode's
+  part of it up (the `scale` setting, see "Settings").
 - Link settings are Olimex's: 1280x720@60, 80 MHz pixel clock from `PLL_F160M`, 2 lanes at
   1500 Mbps, `disable_lp`. The IDF version (5.5.5 vs 6.0.3) makes no difference.
 - With `REDRAW_DIRECT` (set in the board header) `redraw()` passes the changed lines to
@@ -474,7 +571,8 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   renderer drew on (`REDRAW_DIRECT`; `REDRAW_PARTIAL` did the same by slices on the
   old path), and `vga_task` runs at priority 1 (at 0 it shares the core with the
   idle task tick for tick). Reading the whole picture from PSRAM every frame costs the
-  emulator over 10%. Graphics modes are looked at at most `VGA_GRAPHIC_FPS_CAP` (10)
+  emulator over 10%. Graphics modes are looked at at most `VGA_GRAPHIC_FPS_CAP` (10;
+  the `gfx_fps` setting changes it while running)
   times a second, and only lines whose video memory changed are drawn and pushed
   (`VGA_LINE_TRACK`; its buffers come from the PSRAM heap, `malloc()` here only has
   the internal heap; each line is drawn from the kept copy of its bytes). Without
