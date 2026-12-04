@@ -1,7 +1,7 @@
 #!/bin/bash
 # Exercises the disk manager's HTTP API on a running board (tiny386/esp/web/API.md).
 #
-#   dos/tools/webapi-test.sh [http://tiny386.local]
+#   dos/tools/webapi-test.sh [http://espc386.local]
 #
 # Without an SD card only the built-in images exist: the read-only half is
 # tested and the rest is reported as skipped.  With a card it uploads a floppy
@@ -10,7 +10,7 @@
 # it made (names start with ZZT).  The PC on the board is reset at the end.
 # Drives A: and B: are used on the way (the built-in boot floppy goes into A:)
 # and get back what they held; C: and D: are not changed.
-B=${1:-http://tiny386.local}
+B=${1:-http://espc386.local}
 cd "$(dirname "$0")/.." || exit 2
 for tool in curl mcopy mtype cmp; do
 	command -v $tool > /dev/null || { echo "$tool is needed (mtools: brew install mtools)"; exit 2; }
@@ -52,10 +52,14 @@ wait_job() {
 	return 1
 }
 # everything this test makes, and an upload in parts left half-way
-ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG"
+ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG floppy/ZZTM.IMG"
 sweep() {
 	curl -s -m 20 -o /dev/null -X DELETE "$B/api/upload"
 	for id in $ZZT; do curl -s -m 20 -o /dev/null -X DELETE "$B/api/images/$id"; done
+	# its folders, with the images in them
+	for id in floppy/ZZTDIR floppy/ZZTDIR2 hdd/ZZTDIR hdd/ZZTDIR2; do
+		curl -s -m 20 -o /dev/null -X DELETE "$B/api/folders/$id?recursive=1"
+	done
 }
 skipped=
 
@@ -66,9 +70,10 @@ was_a=$(drive_image a); was_b=$(drive_image b)
 restore() {
 	# (also after Ctrl-C or a failure half-way; an image still being made
 	# cannot be deleted and stays: the next run sweeps it)
-	sweep
+	# (the drives first: an image of the test that is in one cannot be swept)
 	[ -n "$was_b" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_b}" "$B/api/drive/b"
 	[ -n "$was_a" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_a}" "$B/api/drive/a"
+	sweep
 	rm -rf "$tmp"
 }
 trap restore EXIT
@@ -232,6 +237,101 @@ else
 	t 404 GET /api/images/floppy/ZZTP.IMG
 	free1=$(sd_free)
 	[ -n "$free0" ] && [ "$free0" = "$free1" ] || bad "uploads in parts: the card had $free0 bytes free, now $free1"
+
+	# folders of images: make, upload into, move, rename, the refusals, delete
+	if grep -q '"folder_depth"' "$tmp/state"; then
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR"}'
+		t 409 POST /api/folders -d '{"path":"floppy/ZZTDIR"}'; has '"code":"exists"'
+		t 400 POST /api/folders -d '{"path":"floppy/zztlower"}'
+		t 400 POST /api/folders -d '{"path":"floppy/ZZT.DIR"}'
+		t 400 POST /api/folders -d '{"path":"floppy/ZZTTOOLONG"}'
+		t 400 POST /api/folders -d '{"path":"floppy/../ZZTDIR"}'
+		t 400 POST /api/folders -d '{"path":"builtin/ZZTDIR"}'
+		t 404 POST /api/folders -d '{"path":"floppy/ZZTNONE/A"}'
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR/A"}'
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR/A/B"}'
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR/A/B/C"}'
+		t 400 POST /api/folders -d '{"path":"floppy/ZZTDIR/A/B/C/D"}'
+		t 200 GET /api/state; has '"floppy/ZZTDIR/A/B/C"'
+		# an image into a folder, and one into a folder that is not there
+		t 404 PUT /api/images/floppy/ZZTNONE/ZZT.IMG --data-binary @storage_root/freedos.img
+		t 200 PUT /api/images/floppy/ZZTDIR/A/ZZT.IMG --data-binary @storage_root/freedos.img
+		t 200 GET /api/state; has '"id":"floppy/ZZTDIR/A/ZZT.IMG","name":"ZZT.IMG","folder":"floppy/ZZTDIR/A"'
+		t 200 GET /api/images/floppy/ZZTDIR/A/ZZT.IMG
+		cmp -s storage_root/freedos.img "$tmp/body" || bad "the floppy uploaded into a folder differs"
+		t 200 GET '/api/fs/floppy/ZZTDIR/A/ZZT.IMG?path=/'; has KERNEL.SYS
+		# replaced where it is (the old one steps aside to the top folder meanwhile)
+		t 409 PUT /api/images/floppy/ZZTDIR/A/ZZT.IMG --data-binary @storage_root/freedos.img; has '"code":"exists"'
+		t 200 PUT '/api/images/floppy/ZZTDIR/A/ZZT.IMG?overwrite=1' --data-binary @storage_root/freedos.img
+		t 200 GET /api/images/floppy/ZZTDIR/A/ZZT.IMG
+		cmp -s storage_root/freedos.img "$tmp/body" || bad "the floppy replaced in a folder differs"
+		t 400 DELETE /api/folders/builtin
+		# files inside it: rename and move
+		t 200 POST '/api/mkdir/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR'
+		t 200 PUT '/api/file/floppy/ZZTDIR/A/ZZT.IMG?path=/HELLO.TXT' -d 'moved along'
+		t 200 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/HELLO.TXT&to=/NEWDIR/HI.TXT'
+		t 200 GET '/api/file/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR/HI.TXT'; has 'moved along'
+		t 404 GET '/api/file/floppy/ZZTDIR/A/ZZT.IMG?path=/HELLO.TXT'
+		t 409 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR/HI.TXT&to=/KERNEL.SYS'; has '"code":"exists"'
+		t 400 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR&to=/NEWDIR/SUB'
+		t 400 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR/HI.TXT&to=/NEWDIR/lower.txt'
+		t 404 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NOPE.TXT&to=/X.TXT'
+		t 404 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR/HI.TXT&to=/NOPE/HI.TXT'
+		t 200 POST '/api/rename/floppy/ZZTDIR/A/ZZT.IMG?path=/NEWDIR&to=/OLDDIR'
+		t 200 GET '/api/file/floppy/ZZTDIR/A/ZZT.IMG?path=/OLDDIR/HI.TXT'; has 'moved along'
+		# the image: renamed, moved, and the moves that are refused
+		t 200 POST /api/move -d '{"from":"floppy/ZZTDIR/A/ZZT.IMG","to":"floppy/ZZTM.IMG"}'
+		t 404 GET /api/images/floppy/ZZTDIR/A/ZZT.IMG
+		t 200 POST /api/move -d '{"from":"floppy/ZZTM.IMG","to":"floppy/ZZTDIR/A/B/ZZT.IMG"}'
+		t 200 GET '/api/file/floppy/ZZTDIR/A/B/ZZT.IMG?path=/OLDDIR/HI.TXT'; has 'moved along'
+		t 404 POST /api/move -d '{"from":"floppy/ZZTM.IMG","to":"floppy/ZZTX.IMG"}'
+		t 404 POST /api/move -d '{"from":"floppy/ZZTDIR/A/B/ZZT.IMG","to":"floppy/ZZTNONE/ZZT.IMG"}'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR/A/B/ZZT.IMG","to":"hdd/ZZT.IMG"}'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR/A/B/ZZT.IMG","to":"floppy/ZZT.TXT"}'
+		t 400 POST /api/move -d '{"from":"builtin/FREEDOS.IMG","to":"floppy/ZZT.IMG"}'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR","to":"floppy/ZZTDIR/A/ZZTDIR"}'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR","to":"hdd/ZZTDIR"}'
+		t 400 POST /api/move -d '{"from":"floppy","to":"floppy/ZZTDIR/F"}'
+		# in a drive: the image and the folders above it stay where they are
+		t 200 PUT /api/drive/b -d '{"image":"floppy/ZZTDIR/A/B/ZZT.IMG"}'
+		t 200 GET /api/state; has '"b":{"image":"floppy/ZZTDIR/A/B/ZZT.IMG","path":"/sdcard/FLOPPY/ZZTDIR/A/B/ZZT.IMG"'
+		t 409 POST /api/move -d '{"from":"floppy/ZZTDIR/A/B/ZZT.IMG","to":"floppy/ZZTM.IMG"}'
+		t 409 POST /api/move -d '{"from":"floppy/ZZTDIR","to":"floppy/ZZTDIR2"}'
+		t 409 DELETE '/api/folders/floppy/ZZTDIR?recursive=1'
+		t 200 PUT /api/drive/b -d '{"image":null}'
+		# a folder with all that is in it; four deep and no deeper
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR2"}'
+		t 200 POST /api/folders -d '{"path":"floppy/ZZTDIR2/X"}'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR/A","to":"floppy/ZZTDIR2/X/A"}'
+		t 404 POST /api/move -d '{"from":"floppy/ZZTDIR/A","to":"floppy/ZZTNONE/A"}'
+		t 409 POST /api/move -d '{"from":"floppy/ZZTDIR/A","to":"floppy/ZZTDIR2"}'; has '"code":"exists"'
+		t 400 POST /api/move -d '{"from":"floppy/ZZTDIR","to":"floppy/ZZTDIR2/ZZTDIR"}'
+		t 200 POST /api/move -d '{"from":"floppy/ZZTDIR/A","to":"floppy/ZZTDIR2/A"}'
+		t 200 GET /api/state; has '"id":"floppy/ZZTDIR2/A/B/ZZT.IMG"'; has '"floppy/ZZTDIR2/A/B/C"'
+		t 200 GET /api/images/floppy/ZZTDIR2/A/B/ZZT.IMG
+		[ "$(wc -c < "$tmp/body" | tr -d ' ')" = 1474560 ] || bad "the image in a moved folder is not whole"
+		# delete: empty ones without more, the rest only with recursive
+		t 200 DELETE /api/folders/floppy/ZZTDIR
+		t 404 DELETE /api/folders/floppy/ZZTDIR
+		t 400 DELETE /api/folders/floppy
+		t 409 DELETE /api/folders/floppy/ZZTDIR2
+		t 200 DELETE '/api/folders/floppy/ZZTDIR2?recursive=1'
+		t 200 GET /api/state
+		grep -q ZZTDIR "$tmp/body" && bad "folders or images of the test are still listed"
+		# a hard disk image made in a folder
+		t 200 POST /api/folders -d '{"path":"hdd/ZZTDIR"}'
+		t 404 POST /api/images -d '{"name":"ZZTE.IMG","size_mb":32,"kind":"empty","folder":"hdd/ZZTNONE"}'
+		t 400 POST /api/images -d '{"name":"ZZTE.IMG","size_mb":32,"kind":"empty","folder":"floppy"}'
+		t 202 POST /api/images -d '{"name":"ZZTE.IMG","size_mb":32,"kind":"freedos","folder":"hdd/ZZTDIR"}'
+		# (busy while it is made: so is its folder)
+		t 409 POST /api/move -d '{"from":"hdd/ZZTDIR","to":"hdd/ZZTDIR2"}'; has busy
+		wait_job ZZTE.IMG || bad "create in a folder: $(grep -o '"job":.*' "$tmp/state" | head -c 300)"
+		t 200 GET '/api/fs/hdd/ZZTDIR/ZZTE.IMG?path=/'; has KERNEL.SYS
+		t 200 DELETE '/api/folders/hdd/ZZTDIR?recursive=1'
+		t 404 GET /api/images/hdd/ZZTDIR/ZZTE.IMG
+	else
+		skipped="$skipped; folders (this firmware has none)"
+	fi
 
 	# hard disk images: bootable and empty
 	t 400 POST /api/images -d '{"name":"ZZT.IMG","size_mb":33,"kind":"empty"}'

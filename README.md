@@ -5,7 +5,7 @@ ESP32-P4-PC, with HDMI output and USB keyboard, booting FreeDOS from the on-boar
 
 Floppy and hard disk images are managed on the board itself: **Ctrl+Alt+F12** opens a
 menu on the screen, and with an Ethernet cable plugged in the same and more (uploading
-images, creating hard disks, copying files into them) is at **http://tiny386.local**.
+images, creating hard disks, copying files into them) is at **http://espc386.local**.
 Images live on a microSD card in the folders `FLOPPY` and `HDD` (`NAME.IMG`, upper-case
 8.3 names); without a card only the two images in flash exist. The web page has no
 login: use it on a network you trust, or set `web = 0` in `tiny386.ini`.

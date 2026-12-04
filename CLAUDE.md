@@ -202,22 +202,30 @@ reads `tiny386.ini` from there (with a card, from the card if it has one, else f
 ## Disk manager
 
 `USE_DISKMGR` in the board header. `esp/main/diskmgr.c` holds which image is in A: B: C:
-D:, the list of images and the rules; three front ends go through it:
+D:, the list of images and folders and the rules; three front ends go through it.
+What the user sees is called **ESPC386** (page title, overlay title); the firmware,
+and `tiny386.ini` keep upstream's name; the default host name is `espc386`
+(`http://espc386.local`; mDNS names ignore case, so `ESPC386.local` is the same).
 
 - **Overlay** (`overlay.c`): Ctrl+Alt+F12 on the USB keyboard pauses the PC and opens a
   text menu on HDMI (drives, image picker, create hard disk image, reset, back to the
-  ini's drives, the web address). Keyboard only. The PC's clock does not count the
+  ini's drives, the web address). Keyboard only. The picker walks the card's folders
+  (Enter or Right on a `<DIR>` line, Backspace, Left or `..` to go up); it only
+  chooses: folders are made, moved and deleted from the web page or the console. The PC's clock does not count the
   pause (`emu_clock_skip()`).
-- **Web page** (`web.c`, `eth.c`): `http://tiny386.local` or the address the overlay
+- **Web page** (`web.c`, `eth.c`): `http://espc386.local` or the address the overlay
   shows, over the on-board Ethernet (DHCP, link-local after 15 s without a server, or
   `ip`/`netmask`/`gateway` in `[esp]` of the ini; `hostname`, `web = 0` there too).
   No login: anyone on the LAN can change disks. Besides what the overlay does it
-  uploads, downloads and deletes images and reads and writes files inside them.
+  uploads (several files at once), downloads, renames, moves and deletes images, keeps
+  them in folders (new, rename, move, delete with what is in it; several things
+  selected at once), and reads, writes, renames and moves files inside images.
   The API is in `tiny386/esp/web/API.md`; keep it in step with `web.c` and the page.
 - **Serial console** (`dmconsole.c`, `DISKMGR_CONSOLE`), for tests without a keyboard:
   `dm state`, `dm fd a|b <path>|-`, `dm hd c|d <path>|-`, `dm reset`, `dm defaults`,
-  `dm create NAME.IMG <MB> empty|freedos` (any size from 32 to 32768, not only the
-  ones the menus offer), `dm format erase [exfat|fat32]` (an unreadable card
+  `dm create [FOLDER/]NAME.IMG <MB> empty|freedos` (the folder below `hdd`: `DOS/NEW.IMG`) (any size from 32 to 32768, not only the
+  ones the menus offer), `dm mkdir <folder id>`, `dm rmdir <folder id>` (full ids: `hdd/DOS`; empty only),
+  `dm move <from id> <to id>`, `dm format erase [exfat|fat32]` (an unreadable card
   only), `dm key ctrl+alt+f12 up down enter esc ...`
   (keys as from the USB keyboard), `dm type <text>\r`, `dm heap`.
 
@@ -226,6 +234,23 @@ How it works, and what to keep in mind when changing it:
 - Images are `*.img` in `/sdcard/FLOPPY` and `/sdcard/HDD` (upper-case 8.3 names) plus
   the ones in flash (`/spiflash`, shown as built-in, read-only from the manager; the
   guest can still write to them).
+- **Folders** under `FLOPPY` and `HDD`, up to 4 deep (`DM_MAX_DEPTH`), names 1 to 8
+  upper-case characters without a dot (`diskmgr_folder_name_ok()`; a folder on the
+  card in lower case is shown in upper case, one with a long name or a dot is not
+  listed). `diskmgr_mkdir()` refuses the 65th; a list that is not everything on the
+  card says so (`cut`, `truncated` in the API, a line on the page and in the picker). An image's id is `<top>/<folders>/<NAME>.IMG`, a folder's id the
+  same without a name (`hdd/DOS`); the top folder decides floppy or hard disk, and
+  nothing moves between the two. `diskmgr_list()` gives both lists (at most 160 images,
+  64 folders; the folder list is the scan's queue). A claim on a folder covers all
+  under it (`claimed_locked()`, `tree_in_use_locked()`), which is how a folder with an
+  image in a drive, or one being made, is kept from moving or going. Deleting with
+  what is in it (`remove_tree()`) removes every `*.IMG` and every folder the manager
+  would show: a file that is no image stays, the folders it is in with it, the rest
+  still goes, and the answer says so (`DM_ERR_FOREIGN`). The page asks for that only
+  when it showed something in the folder, so a folder it took for empty is refused
+  (409) rather than emptied.
+  A drive's stored choice is a path: it does not follow a move, so an image in a drive
+  cannot be moved (detach first).
 - A floppy change is live (DOS sees it on the next access). A hard disk change resets
   the PC: the BIOS reads disk geometry only at boot. The emulator task never yields,
   so other tasks hand it a request and it runs it between instructions
@@ -317,8 +342,8 @@ How it works, and what to keep in mind when changing it:
   card is never formatted (409), so a FAT32 card that should become exFAT is
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
-- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (112
-  checks with an exFAT card with 4.4 GB free: it also uploads, whole and in parts,
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (187
+  checks with an exFAT card with 4.4 GB free, folders, moves and renames among them: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
   card the only format request with `erase` in it names a file system that is
@@ -352,7 +377,8 @@ the overlay's main menu and create dialog; Doom unchanged (`PERFORMANCE.md`).
 After the review of that change (2026-12-04: a card is erased only on
 `FR_NO_FILESYSTEM`, `UPLOAD.BAK` rescued, IDE errors on failed image I/O, the
 `exists` code, the parts time-out): `webapi-test.sh` 112 of 112 (give it the board's
-address when `tiny386.local` takes this Mac 5 s a request to look up), FreeDOS
+address: `espc386.local` resolves, but curl on this Mac waits 5 s a request for an
+IPv6 answer the board does not give, so test by IP), FreeDOS
 boots and lists `C:\GAMES`. Not exercised: a failing card (the IDE error path, the
 refusal to format a card that reads badly), a rescue of `UPLOAD.BAK`, the 15 minute
 time-out.
@@ -362,6 +388,22 @@ unreadable card: only the refusals, and the page against the mock); an upload ov
 a floppy in three parts, and the page against the mock); any image over 8 GB, and
 one upload over 4 GB; a FAT32 card (the 4 GB refusals); an image in many pieces
 (the cluster map's second, bigger allocation).
+
+Folders and several uploads at once (2026-12-04), on the 16 GB exFAT card:
+`webapi-test.sh` 187 of 187 (folders four deep, upload and create into a folder,
+image and folder moves and their refusals, rename and move inside an image, an image
+in a folder held by drive B:, recursive delete); the overlay's picker walked
+`FLOPPY\ZZTDIR\SUB` and put the image there in B: (`dm key`, HDMI snapshots); the
+page's own tests against the mock (`npm run test:e2e`, 346 checks). After the review of
+that change and a full flash: the page in a browser against the board (new folder,
+two files uploaded at once into it, both moved, folder and image renamed, a file
+moved and renamed inside the image, the image put in B: from the drive picker), DOS
+reading that floppy in B:, the 65th folder refused, `dm mkdir`/`move`/`rmdir`
+(`dm move` overflowed the console task's 3 KB stack: it is 6 KB now, 3 KB stay free),
+`espc386.local` resolving. **Not checked from that change:** a hard disk image in a
+folder booted from, a folder with a foreign file in it deleted on the board
+(`DM_ERR_FOREIGN`: only the page against the mock), a read-only image deleted, more
+than 160 images, a list that is cut.
 
 **Also not checked:** DOS reading an image from the card that it did not boot from,
 and game pacing after the overlay closes.
