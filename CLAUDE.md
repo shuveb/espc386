@@ -484,22 +484,66 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   with little drawn it came about 25 times a second and games that wait for it
   (Dangerous Dave) ran in slow motion. Doom's timedemo does not show this: check
   game pacing by hand after video changes.
-- **Interrupts off on core 0 for a few milliseconds is a blue flash of the whole
-  screen.** The IDF DPI driver restarts the frame buffer read-out from its DMA
-  interrupt once a frame; when that comes late two frames go out broken (the capture
-  card shows blue; the driver's underrun flag does not fire). Found 2026-12-04:
-  `uxTaskGetSystemState()` in sysmon keeps interrupts off while it reads every task's
-  stack, 2 to 8 ms once the disk manager's tasks had stacks in RTC RAM, so the screen
-  flashed at sysmon's 10 s marks. `sysmon_snapshot()` does the same with interrupts
-  on. The `sysmon:   hdmi` line counts late frames (over 18 ms after the one before):
-  0 when running; one to three in the first 9 s after reset are still there, cause
-  not looked into. Avoid FreeRTOS and heap calls that walk a lot under a lock
-  (`uxTaskGetSystemState`, `vTaskList`, `heap_caps_get_info` on a big heap) on core 0.
+- **A brief blue flash of the whole screen is a frame interrupt that came late**; see
+  "Blue flashes" below.
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
 - `esp/components/esp_lcd_lt8912b` is Olimex's modified copy of the Espressif driver, not
   the registry version.
+
+### Blue flashes
+
+A flash of the whole 1280x720 picture to blue for a frame or two (not only the
+emulator's part), seen on the capture card. Mechanism: the IDF DPI driver
+(`esp_lcd_panel_dpi.c`, `mipi_dsi_dma_trans_done_cb`) restarts the read-out of the
+frame buffer from its DMA interrupt, once a frame, on core 0. The vertical blanking
+is 21 lines, 0.47 ms. When the interrupt is held off for longer than about that, the
+read-out starts late and two frames go out broken. The driver's underrun message
+does not appear and no frame is lost in the count.
+
+How to see it: the `sysmon:   hdmi` line gives the shortest and longest time between
+two frame interrupts (16.6 to 16.75 ms when all is well) and counts the late ones
+(over 17.2 ms, `HDMI_LATE_US`); each late one gets a line with its time since start,
+which is what to match against whatever else the log shows then. A pair of gaps that
+add up to three frames (say 19 and 31 ms) is one event. Watch this figure rather than
+the screen: the flashes are too rare and short to bisect by eye (tried 2026-12-04:
+six builds, and the conclusions were wrong).
+
+What can hold the interrupt off, and has to be kept short:
+
+- **A critical section on core 0** (interrupts are off in it): FreeRTOS calls that
+  walk every task under the kernel lock (`uxTaskGetSystemState()`, `vTaskList()`,
+  `vTaskGetRunTimeStats()`: on two cores they read every task's stack inside it),
+  heap calls that walk a heap under its lock (`heap_caps_get_info()`,
+  `heap_caps_get_largest_free_block()`, `heap_caps_print_heap_info()`,
+  `heap_caps_check_integrity*()`: the time grows with the number of blocks), a
+  `portENTER_CRITICAL` around a loop.
+- **The same on core 1** when core 0 then needs that lock in an interrupt: the tick
+  interrupt on core 0 waits for the kernel lock with interrupts off.
+- **Slow memory makes any of these long.** RTC RAM costs about a microsecond a byte:
+  a task whose stack is there (`SLOW_TASK_STACK_CAPS`) runs every function call
+  slowly, so a lock that is 0.05 ms from a normal stack was 0.5 to 1.1 ms from
+  sysmon's. Do not hold a lock or keep interrupts off in such a task; hand the
+  locked part to a task with a normal stack (`esp_ipc_call_blocking()`, as
+  `sysmon_snapshot()` does).
+- **Flash writes and erases** (from the source, not measured here): the DMA interrupt
+  is not in IRAM (`CONFIG_DW_GDMA_ISR_IRAM_SAFE` and `CONFIG_LCD_DSI_ISR_CACHE_SAFE`
+  are off), so it waits while the flash cache is off: NVS saves, writes to
+  `/spiflash` (the guest writing the flash floppy or `hd.img`). A sector erase takes
+  tens of milliseconds. If flashes turn up during such writes, those two options are
+  the first thing to try.
+- **A long interrupt handler on core 0** at the same or a higher priority.
+- Not this: PSRAM bandwidth (the underrun message would show), the SD card, the
+  Ethernet cable, where the audio task's stack is.
+
+Found 2026-12-04: sysmon's `uxTaskGetSystemState()` took 2 to 8 ms once the disk
+manager's tasks had stacks in RTC RAM, a flash every 10 s or so. `sysmon_snapshot()`
+replaces it: handles under the lock (0.04 to 0.07 ms), figures and stacks outside.
+With it, 0 late frames in 18 reports under ping flood and HTTP load. Sysmon still
+calls `heap_caps_get_largest_free_block()` twice a report; that has shown no late
+frame, but it is the first suspect if the heaps get many more blocks. Late frames in
+the first 9 s after reset were seen on some starts and not on others; not looked into.
 
 When HDMI misbehaves, suspect I2C integrity and colour format before DSI timing. Olimex's
 demo source (`OLIMEX/ESP32-P4-PC`, `SOFTWARE/ESP-IDF/p4_board_demo`, builds on 5.5.5) is the
