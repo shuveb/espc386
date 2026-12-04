@@ -54,7 +54,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
 `esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
 `dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
@@ -73,7 +73,9 @@ Upstream files the port edits (re-check these after a pull):
   floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
   attach closes the file on a bad size and aborts a transfer in progress.
 - `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`;
-  `i2s_set_volume()` (the codec handle is a file-level variable for it).
+  `i2s_set_volume()` (the codec handle is a file-level variable for it); the
+  `AUDIO_DEBUG` blocks.
+- `adlib.c` — `audiodbg_opl()` in `adlib_write()` under `AUDIO_DEBUG`.
 - `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT: `USE_FAST=jit`,
   `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks; under `USE_DISKMGR` flash
@@ -681,6 +683,27 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   credits each core's unaccounted time to the highest-priority runnable task pinned
   there. Interrupt time is charged to the interrupted task, and DMA work (HDMI read-out)
   does not appear.
+
+- **Sound: the audio task must stay above every task on core 0 that can run for long**
+  (`AUDIO_TASK_PRIO` 10, set in `vga_task()` in `lcd_hdmi_lt8912b.c`). It mixes 256
+  frames (5.8 ms) in about 1 ms and the I2S driver holds about 30 ms; when it does
+  not get the core in that time the driver plays old buffers again, heard as
+  distortion. Found 2026-12-04 with Prince of Persia's title music: at priority 2
+  the web server (priority 4) kept it out for about 250 ms every 2 s, each time the
+  page asked for `/api/state` (45 s of sound took 53 s to make; at priority 10, 45 s,
+  no buffer late; confirmed by ear). That request still takes the 250 ms from the
+  video task while the page is open: not looked into. Also seen, not changed: the
+  mixer clips at the loudest moments of that music (43 samples in 45 s), and
+  `i2s.c` divides every sample by 16 (upstream), so 12 of the 16 bits are used.
+- **Sound measurements: `AUDIO_DEBUG`** in the board header (off; `audiodbg.c`).
+  `dm audio` prints the audio task's timing since the last time (mixer time, time
+  between buffers, writes that did not have to wait: the driver was empty) and, per
+  buffer that took over 10 ms, the tasks that ran meanwhile; `dm audio rec <s>`
+  records up to 60 s of the mixer's output (left channel, before the division) with
+  every OPL register write and its time, `GET /api/debug/audio` downloads it (a
+  32-byte header, the samples, the writes, three times per buffer: see
+  `audiodbg_part()`). Its I2S callbacks do not register (the codec library has the
+  channel enabled by then), so "overflows" stays 0.
 
 - **Graphics speed: `dos/doombench.sh <label>`** runs a 420-tick Doom timedemo through
   `bench.sh` and prints the frames per second; under 1.5 minutes a run, repeats
