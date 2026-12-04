@@ -484,6 +484,17 @@ All of these fail silently (no error, link comes up, no picture), so treat them 
   with little drawn it came about 25 times a second and games that wait for it
   (Dangerous Dave) ran in slow motion. Doom's timedemo does not show this: check
   game pacing by hand after video changes.
+- **Interrupts off on core 0 for a few milliseconds is a blue flash of the whole
+  screen.** The IDF DPI driver restarts the frame buffer read-out from its DMA
+  interrupt once a frame; when that comes late two frames go out broken (the capture
+  card shows blue; the driver's underrun flag does not fire). Found 2026-12-04:
+  `uxTaskGetSystemState()` in sysmon keeps interrupts off while it reads every task's
+  stack, 2 to 8 ms once the disk manager's tasks had stacks in RTC RAM, so the screen
+  flashed at sysmon's 10 s marks. `sysmon_snapshot()` does the same with interrupts
+  on. The `sysmon:   hdmi` line counts late frames (over 18 ms after the one before):
+  0 when running; one to three in the first 9 s after reset are still there, cause
+  not looked into. Avoid FreeRTOS and heap calls that walk a lot under a lock
+  (`uxTaskGetSystemState`, `vTaskList`, `heap_caps_get_info` on a big heap) on core 0.
 - The LT8912B only gets a software reset, so its registers survive ESP resets; status
   readbacks can be stale from the previous firmware. Its register readback is unreliable
   in general.
@@ -520,8 +531,9 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   every `SYSMON_PERIOD_MS` (10 s, board header): CPU per task as a percent of one core,
   stack headroom, internal and PSRAM heap, a `video` line (calls into the HDMI
   driver, lines and pixels converted, time in the video step, in the driver and in
-  its cache flush) and a `graphics` line (pictures looked at, drawn whole, lines
-  drawn). It needs the FreeRTOS run-time stats options
+  its cache flush), an `hdmi` line (frames sent, shortest and longest time between
+  two, late ones; each late one gets a line with its time) and a `graphics` line
+  (pictures looked at, drawn whole, lines drawn). It needs the FreeRTOS run-time stats options
   set in `sdkconfig.olimexp4pc`. FreeRTOS only updates a task's counter when the task is
   switched out, so the emulator task (which never yields) would read 0; `sysmon.c`
   credits each core's unaccounted time to the highest-priority runnable task pinned
