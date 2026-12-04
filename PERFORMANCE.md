@@ -343,6 +343,60 @@ Found on the way:
   `bench.sh` thought its own storage image was still on the board after the normal
   system had been flashed.
 
+## Disk manager, Ethernet and internal RAM
+
+2026-12-03. The disk manager (overlay, web server on Ethernet, mDNS) must not slow the
+emulator. Doom quick test (`doombench.sh`), `USE_FAST=y`:
+
+| Label | Build | Frames/s | Internal heap free (lowest) |
+|---|---|---|---|
+| `dm00-layout` | firmware as before, new flash layout only | 12.56 | 47.8 KB (31.4 KB) |
+| `dm01-l2-256k` | disk manager + Ethernet, L2 cache 512 → 256 KB | 11.74 | 257 KB (221 KB) |
+| `dm02-l2-256k-noeth` | the same without Ethernet | 11.76 | |
+| `dm03-512k-noeth` | L2 cache 512 KB, `SPIRAM_USE_MALLOC`, no Ethernet | 12.56 | 58.5 KB (48.5 KB) |
+| `dm04-512k-eth` | the same with Ethernet compiled in, but the MAC did not start (no DMA memory) | 12.49 | 45.1 KB (24.1 KB) |
+| `dm05-final-eth` | Ethernet up, web server and mDNS running, USB keyboard and mouse, 48 KB DMA reserve | 12.55 | 27.2 KB (18.3 KB) |
+| `dm07-final` | final: DMA reserve 16 KB, Ethernet started after the BIOS load | 12.51 | 27.4 KB (23.5 KB) |
+
+- **The disk manager costs nothing measurable** (12.51 and 12.55 against 12.56): its tasks sleep
+  and the emulator's loop only tests one flag per round.
+- **Halving the L2 cache costs 6.4%** (11.75 against 12.56) with or without Ethernet,
+  so the 256 KB it would free are not worth it; the memory was found elsewhere (list
+  in `CLAUDE.md`, "Internal RAM").
+- The main internal heap (about 100 KB, the only one drivers get DMA memory from) was
+  the limit, not RAM in total. USB and Ethernet took turns failing at start-up until
+  USB's buffers went to PSRAM. After that Ethernet still failed on some boots with
+  25 KB free: the emulator loading its BIOS from flash borrows about 16 KB of that heap
+  at the same moment. Ethernet now starts after the BIOS load: 5 boots of 5, and later
+  boots, came up. A larger `SPIRAM_MALLOC_RESERVE_INTERNAL` (48 KB) did not help, the
+  MAC does not allocate from that pool. About 11 KB of the heap stay free.
+- **A task stack in RTC RAM is slow:** the audio task used 27–33% of a core with its
+  stack there against 1.1% in the TCM. The slow tasks (web server, console, sysmon)
+  are left there; a 1.44 MB download still runs at 340 KB/s.
+- Turning off the `*_IN_IRAM` options to shrink the 87 KB of code in RAM did nothing:
+  this configuration forces them on.
+- Landmark on the final build (`dm06-final-landmark`, one run): CPU 55.90, FPU 118.36.
+  CPU is inside the 54–59 spread of rows 09–15. The FPU figure is far above row 15's
+  ~66 and **not explained**: no Landmark run was taken on this day before the changes,
+  so it cannot be put down to them; run it again before quoting it.
+- Firmware size: 1.65 MB (app partition 3840 KB); the web page is 112 KB of it, gzipped.
+- Web server under load (three 1.44 MB downloads at once plus 40 small requests):
+  no failure, lowest internal heap 11 KB (final build).
+- 2026-12-03, with a 16 GB SD card (FAT32), `webapi-test.sh`, 55 checks pass: a 1.44 MB floppy
+  uploads in 4–5 s; a bootable 32 MB FreeDOS image (format plus every file but `FDAUTO.BAT` of the boot
+  floppy copied in) is made in 12 s. The first try at the bootable image failed: a
+  sector read into a buffer on a stack that was in RTC RAM (`CLAUDE.md`, "Internal
+  RAM"); fixed in `dmsys.c`.
+- 2026-12-04, after the review fixes (create on an RTC RAM stack, uploads through a
+  temporary file and a rename): `webapi-test.sh` 81 of 81 with the same card; floppy
+  upload 6 s, bootable 32 MB image 12 s, so no slower.
+- 2026-12-04, image files through FatFs directly (`imgio.c`, 64-bit offsets, cluster
+  map for seeks) instead of stdio, FAT32 images, exFAT card: Doom quick test 12.54
+  frames/s (`bigdisk`, one run; 12.49 with line tracking back on, 2026-12-03, the last run before it), so the disk path costs nothing.
+  `webapi-test.sh` 104 of 104 on a 16 GB exFAT card: floppy upload 4 s, bootable 32 MB
+  image 12 s, bootable 4 GB FAT32 image 20 s; a bootable 8 GB one about 30 s. The
+  image file gets its space in one piece (`f_expand()`), which is instant.
+
 ## Where the host CPU time goes
 
 From the `sysmon:` lines in the serial log (build 14, Landmark running, percent of one

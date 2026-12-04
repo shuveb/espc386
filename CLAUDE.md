@@ -1,7 +1,8 @@
 # espc — tiny386 on the Olimex ESP32-P4-PC
 
 Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.3,
-32 MB PSRAM, 16 MB flash, HDMI via LT8912B, no WiFi), booting DOS from on-board flash.
+32 MB PSRAM, 16 MB flash, HDMI via LT8912B, no WiFi), booting DOS from on-board flash,
+with a disk manager (on-screen menu and web page) for floppy and hard disk images.
 
 ## Layout
 
@@ -16,6 +17,12 @@ Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.
   - `floppy/` — `FDCONFIG.SYS`/`FDAUTO.BAT` for the floppy and package checksums;
     `build-floppy.sh` builds `storage_root/freedos.img` from them.
   - `build-image.sh` → `out/` (generated, ignored); `flash.sh` flashes it.
+  - `build-bootsect.sh` → `storage_root/fat16bs.bin` and `fat32bs.bin` (FreeDOS's FAT16
+    and FAT32 boot sectors, for the board's bootable hard disk images; committed, needs
+    `nasm` to rebuild).
+  - `tools/` — `mkfat16-test.sh` (host test of the image formatter), `webapi-test.sh`
+    (the HTTP API against a running board), `lbatest/` (a DOS program that checks
+    sectors past 4 GB of a disk), benchmark helpers.
   - `downloads/` (ignored) — original archives; URLs and checksums in `SOURCES.md`.
 - `patches/esp-idf/` — changes applied to the IDF tree on top of tiny386's own IDF patch.
 - `board_info/manual/ESP32-P4-PC-user-manual.md` — the Olimex manual converted to Markdown
@@ -45,19 +52,39 @@ what changed upstream with
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
 `esp/main/lcd_hdmi_lt8912b.c`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
-`esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`.
+`esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
+`esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
+`dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
+`esp/web/` (its source).
 
 Upstream files the port edits (re-check these after a pull):
 
 - `esp/main/CMakeLists.txt` — extra source files, the `USE_FAST` option, `-O3` for the
-  HDMI driver.
+  HDMI driver, `www/*.gz` embedded.
+- `esp/main/idf_component.yml` — `espressif/mdns`.
+- `ide.c`, `ide.h` — `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
+  disk image while running; the block of `#define`s after the includes that sends its
+  `fopen`/`fseeko`/`fread`/... to `esp/main/imgio.c` (image files past 2 GB).
+- `pc.c`, `pc.h` — `pc_change_hd()`, `pc->fill_cmos`.
+- `misc.c`, `misc.h` — `emulink_floppy_drives()` (`fd_always`: the BIOS is told both
+  floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
+  attach closes the file on a bad size and aborts a transfer in progress.
+- `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`.
 - `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT: `USE_FAST=jit`,
   `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
-- `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks.
+- `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks; under `USE_DISKMGR` flash
+  storage is always mounted (also with a card), 10 open VFS files (images do not count: `imgio.c`), `card = NULL` when the
+  mount fails; `storage_sd_unreadable` and `storage_sd_format()` (a card with no
+  file system, and formatting it as exFAT or FAT32); `storage_ff_path()`.
 - `esp/main/wifi.c` — wrapped in `#ifndef NO_WIFI`.
-- `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`.
+- `esp/main/usb_input.c` — `fsls_only` under `#ifdef USB_HOST_FSLS_ONLY`; keys go
+  through `KBD_EVENT` (to the overlay when it is open); `usb_task` stack from
+  `SLOW_TASK_STACK_CAPS`.
 - `esp/main/esp_main.c` — `sysmon_start()` call; `REDRAW_NO_SLICE_DELAY`,
-  `REDRAW_PARTIAL` and `REDRAW_DIRECT` blocks in `redraw()`.
+  `REDRAW_PARTIAL` and `REDRAW_DIRECT` blocks in `redraw()`; the `USE_DISKMGR` and
+  `USE_ETH` blocks (`diskmgr_*` calls, `diskmgr_poll()` in the loop, `[esp]` network keys,
+  `eth_start()`), `emu_clock_skip()` in `get_uticks()`, the `EXTMEM_FROM` blocks
+  (see "Internal RAM").
 - `vga.c` — in `vga_graphic_refresh()` the `VGA_GRAPHIC_FPS_CAP` block and the
   `VGA_LINES` blocks (changed-line drawing); `vga: mode` log line in `vga_refresh()`
   (`VGA_LOG_MODE`); the `VGA_RETRACE_HZ` block in the 3DAh read; font sum in `vga_text_refresh()` (redraw when the font changes);
@@ -129,13 +156,19 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
 - Full system (firmware + BIOS + DOS): `dos/build-image.sh` then `dos/flash.sh`. Rerun
   `build-image.sh` after every firmware rebuild or change to `dos/storage_root/`; it
   writes `dos/out/tiny386-olimexp4pc-freedos.bin` (offsets: 0x2000 bootloader, 0x8000
-  partition table, 0x10000 app, 0x1d0000 `bios.bin`, 0x1f0000 `vgabios.bin`, 0x200000
-  `storage.bin`).
+  partition table, 0x10000 app, 0x3d0000 `bios.bin`, 0x3f0000 `vgabios.bin`, 0x400000
+  `storage.bin`). `flash.sh` writes all 16 MB, which also clears the stored drive
+  choices (NVS).
+- After changing `sdkconfig.olimexp4pc`, or after building another board, run
+  `idf.py -DBOARD=olimexp4pc reconfigure` first: a plain `build` does not copy it.
+- The web page: `cd tiny386/esp/web && npm install && npm run build` writes
+  `esp/main/www/*.gz` (committed, so the firmware builds without Node); then rebuild
+  the firmware. `npm run preview` serves it against a mock of the board.
 
 ## Flash boot
 
-With no SD card the firmware mounts the 14 MB `storage` FAT partition at `/spiflash` and
-reads `tiny386.ini` from it. In the ini, a path starting with `/` is a file; a bare name
+The firmware mounts the 12 MB `storage` FAT partition at `/spiflash`; with no SD card it
+reads `tiny386.ini` from there (with a card, from the card if it has one, else from flash). In the ini, a path starting with `/` is a file; a bare name
 (`bios.bin`) is read from the flash partition of that name.
 
 - `dos/storage_root/` is the content of that partition (ini + `freedos.img`);
@@ -147,21 +180,231 @@ reads `tiny386.ini` from it. In the ini, a path starting with `/` is a file; a b
   350 KB is free. To change the floppy, edit the script or `dos/floppy/`, then run
   `build-floppy.sh`, `build-image.sh`, `flash.sh`. For one-off edits use mtools
   (`mcopy -i`).
-- `hd.img` (drive C:, 11.8 MiB, FAT12, about 270 KB free) is built by `dos/build-hd.sh`
+- `hd.img` (drive C:, 9.8 MiB, FAT12, about 258 KB free) is built by `dos/build-hd.sh`
   and is **not committed**: it holds Phil's Computer Lab DOS Benchmark Pack 1.6 without
-  Quake (19 MB, too big) in `C:\DOSBENCH`, TOPBENCH 0.40c in `C:\TOPBENCH`, and six
-  small games in `C:\GAMES` (shareware episodes, demos and freeware; list and start
+  Quake (19 MB, too big) in `C:\DOSBENCH`, TOPBENCH 0.40c in `C:\TOPBENCH`, and four
+  small games (Wolfenstein 3D and Supaplex went when the image shrank for the bigger
+  firmware; they can be put on an SD card image) in `C:\GAMES` (shareware episodes, demos and freeware; list and start
   commands in `C:\GAMES\README.TXT`, sources in `dos/SOURCES.md`; Dangerous Dave has been
-  played on the board, the others not yet tried). The script needs `7zz` (`brew install sevenzip`). Run
+  played on the board, the others not yet tried). Run
   `build-hd.sh` once on a new checkout before `build-image.sh`, and again whenever
   `build-hd.sh` changes (a pull or merge does not rebuild the image: on 2026-12-03 the
   games were missing on the board for that reason). The geometry must stay
-  16 heads / 63 sectors (what tiny386's IDE reports). Flash has under 1 MB left after it.
-- The board uses its own partition table, `esp/partitions_olimexp4pc.csv`: upstream's
-  4 MB `vmlinux.bin` partition is dropped and `storage` is 14 MB at 0x200000. Booting a
+  16 heads / 63 sectors (what tiny386's IDE reports). The storage partition has about
+  0.6 MB left after it.
+- The board uses its own partition table, `esp/partitions_olimexp4pc.csv`: the app
+  partition is 3840 KB (the firmware is 1.65 MB), upstream's 4 MB `vmlinux.bin`
+  partition is dropped and `storage` is 12 MB at 0x400000. Booting a
   Linux kernel from a flash partition is therefore not available on this board.
 - BIOS files come from tiny386's GitHub release, not built locally.
 - Use FreeDOS, not MS-DOS: MS-DOS has no legitimate free download.
+
+## Disk manager
+
+`USE_DISKMGR` in the board header. `esp/main/diskmgr.c` holds which image is in A: B: C:
+D:, the list of images and the rules; three front ends go through it:
+
+- **Overlay** (`overlay.c`): Ctrl+Alt+F12 on the USB keyboard pauses the PC and opens a
+  text menu on HDMI (drives, image picker, create hard disk image, reset, back to the
+  ini's drives, the web address). Keyboard only. The PC's clock does not count the
+  pause (`emu_clock_skip()`).
+- **Web page** (`web.c`, `eth.c`): `http://tiny386.local` or the address the overlay
+  shows, over the on-board Ethernet (DHCP, link-local after 15 s without a server, or
+  `ip`/`netmask`/`gateway` in `[esp]` of the ini; `hostname`, `web = 0` there too).
+  No login: anyone on the LAN can change disks. Besides what the overlay does it
+  uploads, downloads and deletes images and reads and writes files inside them.
+  The API is in `tiny386/esp/web/API.md`; keep it in step with `web.c` and the page.
+- **Serial console** (`dmconsole.c`, `DISKMGR_CONSOLE`), for tests without a keyboard:
+  `dm state`, `dm fd a|b <path>|-`, `dm hd c|d <path>|-`, `dm reset`, `dm defaults`,
+  `dm create NAME.IMG <MB> empty|freedos` (any size from 32 to 32768, not only the
+  ones the menus offer), `dm format erase [exfat|fat32]` (an unreadable card
+  only), `dm key ctrl+alt+f12 up down enter esc ...`
+  (keys as from the USB keyboard), `dm type <text>\r`, `dm heap`.
+
+How it works, and what to keep in mind when changing it:
+
+- Images are `*.img` in `/sdcard/FLOPPY` and `/sdcard/HDD` (upper-case 8.3 names) plus
+  the ones in flash (`/spiflash`, shown as built-in, read-only from the manager; the
+  guest can still write to them).
+- A floppy change is live (DOS sees it on the next access). A hard disk change resets
+  the PC: the BIOS reads disk geometry only at boot. The emulator task never yields,
+  so other tasks hand it a request and it runs it between instructions
+  (`diskmgr_pending`, `diskmgr_poll()`).
+- Choices are stored in NVS (namespace `diskmgr`) and override the ini's
+  `fda`/`fdb`/`hda`/`hdb`; "Back to the drives in tiny386.ini" clears them. A stored
+  image that has gone missing falls back to the ini's image for that drive (empty only
+  if that is missing too). A choice NVS did not take is reported (`DM_ERR_NOTSAVED`):
+  the drive has changed, but not for the next start.
+- An image in a drive cannot be deleted, overwritten, downloaded or browsed (409); an
+  image being read or written from the web cannot be put in a drive. Browsing mounts
+  the image with FatFs (`imgfs.c`, two slots) and lets go 5 s after the last use.
+  An image being created keeps its claim until the last file is in (`IMGFS_OWNED`).
+- Only `*.IMG` names are images: listed, uploaded, created, or named in a request.
+- **`off_t` is 32 bits** (a `long` in this toolchain), so stdio and the POSIX calls
+  stop at 2 GB in a file and `stat()` gives a wrapped size. **Image files therefore
+  go through FatFs directly** (`imgio.c`: 64-bit offsets, FatFs's `FSIZE_t` with exFAT
+  on): the emulator's disks (`ide.c`, by renaming its stdio calls), the image browser
+  (`imgfs.c`), uploads, downloads and file sizes (`imgio_stat()`). Do not use
+  `stat`/`open`/`lseek`/`fseek` on an image; `unlink` and `rename` are fine. (A
+  floppy in a drive is still upstream's stdio in `misc.c`: it is under 4 MB.) A
+  file open `IMGIO_RW` cannot grow, and nothing is read past its end: FatFs's own
+  seek would lengthen it. A read or write of a drive's image that fails is an IDE
+  error to the guest (`IDE_CHECK_IO` in `ide.c`; upstream carries on) and is logged.
+- **Sizes.** The emulated drive has 28-bit sector numbers (no 48-bit LBA in `ide.c`):
+  an image can be 128 GB less one sector (`DM_IMAGE_MAX`, 2^28 - 1 sectors). On an exFAT card that is the limit; on
+  FAT32 a file stops at 4 GB less one byte, so images there are under 4 GB
+  (`diskmgr_max_image()`, `sd.max_image`), and asking for more answers
+  `DM_ERR_FAT32CARD` (413) with a text that says to format the card exFAT
+  (`diskmgr_size_err()`; a card whose type could not be read answers `DM_ERR_IO`,
+  not that). **exFAT is
+  what the manager prefers**: the default when formatting, and the hints in the
+  overlay and on the page say what each choice allows.
+- With `IMGIO_SEEKS` (the emulator, the browser) `imgio.c` builds FatFs's cluster map
+  of the file at open (`CONFIG_FATFS_USE_FASTSEEK`): without it a seek backwards
+  walks the card's FAT from the file's start, about 1 MB of FAT in a 4 GB file on
+  FAT32 with 16 KB clusters. A file in one piece (what create makes when the card has the gap, with
+  `f_expand()`) needs a table of four words.
+- One HTTP request carries under 4 GB (the server's content length is 32 bits), so
+  bigger images are uploaded in parts (`?offset=&total=`, `web.c`; the page does it
+  for anything over 64 MB, 32 MB a part). Between parts nothing is held: the bytes
+  are in `UPLOAD.TMP`, the state in `parts` (lost at a restart: start again; dropped
+  after 15 minutes without a part, by a timer that hands the work to the server's
+  task). `offset` and `total` go together. "The name exists" answers 409 with
+  `"code": "exists"`: the page offers to replace only on that, not on the other 409s.
+- Replacing is done beside the old thing, then swapped: an image upload goes to
+  `UPLOAD.TMP` and the old image steps aside as `UPLOAD.BAK` until the new one has its
+  name; a file put into an image arrives as `~UPLOAD~.TMP` in the same folder (in
+  place only when the image has no room for both). A broken upload leaves the old one.
+  An `UPLOAD.BAK` found at start, or before the next swap, is an image that never got
+  its name back: it is renamed `RESCUE0.IMG` (to 9) and `sd.error` says so
+  (`diskmgr_rescue_bak()`), never deleted.
+- **FatFs objects must be zeroed** (`FIL`, `FATFS`): with `FATFS_USE_DYN_BUFFERS`
+  FatFs allocates the sector buffer only when the pointer in the object is NULL, and
+  writes through a garbage pointer otherwise.
+- New hard disk images are made by `mkfat16.c`, not `f_mkfs()`: 16 heads / 63 sectors
+  in the partition table and BPB whatever the size (what this SeaBIOS passes on), LBA
+  partition type past 504 MB, its own MBR code. Sizes 32 MB to 32 GB
+  (`diskmgr_hd_sizes_mb`): **FAT16 to 2 GB** (`mkfat16()`; every DOS reads it up to
+  504 MB, past that the partition is an LBA one and needs FreeDOS or MS-DOS 7),
+  **FAT32 above** (4 GB and up in the menus; `mkfat32()`; FreeDOS, MS-DOS 7.1, Windows 95 OSR2 and later),
+  with clusters big enough to keep each FAT at about 4 MB (4 KB at 4 GB to 32 KB at
+  32 GB) and a valid FSINFO sector, so that DOS does not read the whole FAT to count
+  free space. "Bootable FreeDOS" (`dmsys.c`) adds FreeDOS's boot sector from
+  `/spiflash/fat16bs.bin` or `fat32bs.bin` (FAT32: also the copy at sector 6) and
+  copies every file of `/spiflash/freedos.img` but `FDAUTO.BAT`, which it writes itself
+  (the floppy's says A: everywhere). The floppy's `KERNEL.SYS` is the package's
+  `KERNL86.SYS`, which has FAT32 support. `dos/tools/mkfat16-test.sh` builds the
+  formatter on the Mac and checks every size with mtools and `fsck_msdos`, and the
+  boot sector merge on the smallest and largest of each kind;
+  `mkfat16-test.sh boot OUT` makes a bootable 9.8 MiB image the same way (boots on the
+  board as `hd.img`, checked 2026-12-03).
+- **The SD card** is FAT32 or exFAT, looked for once, when the board starts. Four
+  states (`diskmgr_sd_state()`, `sd.state` in the API): none, ok, unreadable (the
+  card answered but FatFs found no file system: `storage.c` tells the two failures
+  apart by the mount's error, `ESP_FAIL`) and formatting. A card that mounts but cannot
+  take the `FLOPPY` and `HDD` folders stays "ok" with `diskmgr_sd_error()` set: it is
+  readable, so it must not be offered for formatting. An unreadable card is shown as such in the
+  overlay and on the page, and can be formatted from both (and `dm format erase`),
+  after a choice of file system and a confirmation: **exFAT, the default, or FAT32**
+  (FAT16 on a card under about 1 GB). `storage_sd_format()` tries the mount once
+  more, then brings the card up itself and calls `f_fdisk()` and `f_mkfs()` (IDF's
+  `format_if_mount_failed` gives no say in the type), and mounts. **The mount's
+  `ESP_FAIL` covers every `f_mount()` failure, a read error on a full card among
+  them**, so before erasing `sd_make_fs()` mounts the card itself and goes on only
+  when FatFs answers `FR_NO_FILESYSTEM`; anything else leaves the card alone, with
+  the reason in `sd.error`. A card that mounts at the second try becomes "ok"
+  unformatted, with a note there. A readable
+  card is never formatted (409), so a FAT32 card that should become exFAT is
+  formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
+  takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (112
+  checks with an exFAT card with 4.4 GB free: it also uploads, whole and in parts,
+  creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
+  and deletes; fewer without a card or on FAT32). It never formats: with a readable
+  card the only format request with `erase` in it names a file system that is
+  refused (400) before anything else; the real one goes out only when there is no
+  card. It deletes its `ZZT*` images at the start and at the end, also when stopped. It puts the built-in boot
+  floppy in A: for the run and gives A: and B: back what they held; the PC is reset
+  at the end.
+- Create and format run on tasks whose stacks come from RTC RAM (`job_task_start()`,
+  main heap only as a fallback); see "Internal RAM" for what that forbids.
+
+Checked on the board (2026-12-03): overlay menus, live floppy swap seen by DOS, hard
+disk detach and attach with reset, choices kept over a board reset, defaults, Ethernet
+with DHCP and mDNS, the web page, downloads, browsing and file download from a built-in
+image, the error answers; with a 16 GB card: upload, create (empty and bootable
+FreeDOS), files into an image, delete, a card image put in a drive (all through
+`webapi-test.sh`).
+
+After the code review of 2026-12-04 (RTC RAM stacks for create and format, the claim
+kept through a bootable create, uploads replacing by rename, the `.IMG` rule):
+`webapi-test.sh` with the 16 GB card, 81 of 81. **Not checked from that change:** the
+run without a card, the overlay's network and SD card lines and its error messages,
+`ide_change_hd()` reading the size first (no hard disk was swapped), and a failed NVS
+save.
+
+Big disks and exFAT (2026-12-04), on a 16 GB exFAT card: `webapi-test.sh` 104 of 104;
+a bootable 8 GB image made on the board (FAT32) boots FreeDOS from C:, which reports
+8191 MB; `dos/tools/lbatest` run there writes sectors at 5.7 GB, 4 GB below (where
+an offset cut to 31 or 32 bits would land) and 2 GB below, and reads each back right
+(`LBATEST ABC OK`);
+the overlay's main menu and create dialog; Doom unchanged (`PERFORMANCE.md`).
+After the review of that change (2026-12-04: a card is erased only on
+`FR_NO_FILESYSTEM`, `UPLOAD.BAK` rescued, IDE errors on failed image I/O, the
+`exists` code, the parts time-out): `webapi-test.sh` 112 of 112 (give it the board's
+address when `tiny386.local` takes this Mac 5 s a request to look up), FreeDOS
+boots and lists `C:\GAMES`. Not exercised: a failing card (the IDE error path, the
+refusal to format a card that reads badly), a rescue of `UPLOAD.BAK`, the 15 minute
+time-out.
+**Not checked from that change:** formatting a card, as exFAT or FAT32 (there was no
+unreadable card: only the refusals, and the page against the mock); an upload over
+64 MB from the page to the board (the parts protocol was run by `webapi-test.sh` with
+a floppy in three parts, and the page against the mock); any image over 8 GB, and
+one upload over 4 GB; a FAT32 card (the 4 GB refusals); an image in many pieces
+(the cluster map's second, bigger allocation).
+
+**Also not checked:** DOS reading an image from the card that it did not boot from,
+and game pacing after the overlay closes.
+
+## Internal RAM
+
+The 512 KB L2 cache leaves 256 KB of internal RAM, and the firmware's own code and data
+take most of it: the heap that drivers can use for DMA is about 100 KB, with 31 KB of
+RTC RAM and 7 KB of TCM besides. It ran out when Ethernet came in (symptoms: `pc_new`
+assert at boot, "no mem for RX DMA buffers", USB "EP Alloc error"). What keeps it
+working, all of it needed:
+
+- `SPIRAM_USE_MALLOC`: `malloc()` can fall back to PSRAM. `app_main()` and `pc_main()` set the size
+  from which it prefers PSRAM (`heap_caps_malloc_extmem_enable()`): 4096 during
+  start-up (the FAT mounts' caches), 128 KB while `pc_new()` runs (the
+  emulator's own state must stay in internal RAM; a `WARNING: emulator state is in
+  PSRAM` line is printed if it did not), 256 afterwards (network, web server).
+- mDNS memory and task in PSRAM; USB transfer buffers in PSRAM
+  (`USB_HOST_DWC_DMA_CAP_MEMORY_IN_PSRAM`); Ethernet with 10 receive and 5 transmit
+  buffers. `SPIRAM_MALLOC_RESERVE_INTERNAL` stays small (16 KB): the Ethernet MAC's
+  buffers come from the main heap, and a bigger reserve only takes that away.
+- **Ethernet starts after the BIOS is loaded** (`BIT2` in `esp_main.c`). Reading the
+  BIOS from flash into PSRAM borrows about 16 KB of the main heap for a moment; when
+  the MAC allocated at the same time it failed on some boots and not on others
+  ("no mem for TX DMA buffers" with 25 KB shown free).
+- Stacks of tasks in no hurry (web server, sysmon, console, `usb_task`, imgfs) come
+  from RTC RAM (`SLOW_TASK_STACK_CAPS`). RTC RAM is slow: the audio task took 30% of a
+  core with its stack there, so it uses the TCM (`AUDIO_TASK_STACK_CAPS`).
+- A 256 KB L2 cache would free 256 KB but costs Doom 6% (11.76 against 12.56 frames/s).
+
+**Do not read or write the SD card with a buffer on a task's stack.** A task made
+with plain `xTaskCreate` gets its stack from RTC RAM when the main heap has no block
+that big, and the SD driver fails on a whole-sector transfer straight into RTC RAM or
+TCM (`sdmmc_read_blocks failed (0x106)`: the cache sync it does first refuses memory
+outside the cache). Buffers from PSRAM go through the driver's own buffer and work
+(`dmsys.c`, found when the first bootable image was made on the board).
+
+`sysmon:` prints internal heap and "internal for DMA" (the main heap, what drivers
+get) every 10 s: about 27 KB and 11 KB free with everything running; the lowest
+internal heap seen under three downloads at once was 11 KB. Flash reads into PSRAM
+borrow from the same heap, so a figure taken once says little: look at `min`. New
+code should allocate from PSRAM (`heap_caps_malloc(..., MALLOC_CAP_SPIRAM)`) and give
+new tasks a stack from `SLOW_TASK_STACK_CAPS` unless they are time-critical.
 
 ## HDMI: constraints found on the hardware
 
@@ -214,13 +457,17 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
 - No WiFi coprocessor: `NO_WIFI` compiles `wifi.c` out and `esp_hosted` is disabled in
   sdkconfig (it auto-initialises at boot otherwise). The guest has no network; bridging
   the emulated NE2000 to the on-board Ethernet is not done.
+- Ethernet (`USE_ETH`, `eth.c`) serves the disk manager's web page only. Internal EMAC
+  with the on-board PHY: address 1, reset GPIO51, MDC GPIO31, MDIO GPIO52, 50 MHz RMII
+  clock in on GPIO50 (IDF's default RMII data pins).
 - All four USB-A ports are behind a high-speed hub (`CONFIG_USB_HOST_HUBS_SUPPORTED`).
   The IDF hub driver has no transaction translator support, so FS/LS devices (every
   keyboard and mouse) behind it are rejected with "Connected device is FS, transaction
   translator (TT) is not supported". `USB_HOST_FSLS_ONLY` in the board header makes
   `usb_input.c` install the host with `fsls_only`, so the hub itself runs at full speed.
   With that, a keyboard/mouse dongle enumerates (both HID interfaces connect).
-- microSD is SDMMC slot 0 with card power on GPIO45 (low = on).
+- microSD is SDMMC slot 0 with card power on GPIO45 (low = on). With no card the log shows
+  `sdmmc_init_ocr ... 0x107` at boot; that is normal.
 - The USB keyboard works in the guest. Not yet verified on hardware: mouse movement in
   programs, audio, SD card, writes to the flash floppy. CTMOUSE loads and
   finds the emulated PS/2 mouse.
@@ -255,6 +502,9 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   `flash.sh` restore the normal system. OCR sometimes misses a line or reads a stale
   bar, so check the frame when a number looks odd.
 
+- **Keys without a keyboard:** `dm key ...` and `dm type ...` on the serial console
+  (see "Disk manager") go the same way as USB keys; with an HDMI snapshot that is
+  enough to drive DOS and the overlay from a script.
 - HDMI goes into a UGREEN capture card on this Mac:
   `imagesnap -q -w 1 -d "UGREEN 25773" out.jpg`.
 - **The card needs 30–45 s after HDMI starts before it shows the picture.** Its logo,

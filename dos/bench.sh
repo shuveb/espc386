@@ -37,7 +37,7 @@ mkdir -p "$B/root"
 rm -f "$B/$LABEL.jpg" "$B/$LABEL.log"
 
 # Benchmark floppy: the normal one plus LM60.EXE, started from FDAUTO.BAT.
-cp storage_root/tiny386.ini storage_root/hd.img storage_root/freedos.img "$B/root/"
+cp storage_root/tiny386.ini storage_root/hd.img storage_root/freedos.img storage_root/fat16bs.bin "$B/root/"
 mcopy -n -o -i storage_root/hd.img@@32256 ::/DOSBENCH/MARKS/LM60/LM60.EXE "$B/LM60.EXE"
 # One fixed time on every file put into the images (mcopy -m keeps it), or the
 # images differ from run to run and the storage partition is flashed each time.
@@ -60,8 +60,8 @@ PARTS=(0x2000 "$BUILD/bootloader/bootloader.bin"
        0x10000 "$BUILD/tiny386.bin")
 if [ "$(cat "$B/flashed.stamp" 2>/dev/null)" != "$STAMP" ]; then
     python "$IDF_PATH/components/fatfs/wl_fatfsgen.py" --output_file "$B/storage.bin" \
-        --partition_size 0xE00000 --sector_size 4096 "$B/root"
-    PARTS+=(0x1d0000 bios/bios.bin 0x1f0000 bios/vgabios.bin 0x200000 "$B/storage.bin")
+        --partition_size 0xC00000 --sector_size 4096 "$B/root"
+    PARTS+=(0x3d0000 bios/bios.bin 0x3f0000 bios/vgabios.bin 0x400000 "$B/storage.bin")
 fi
 rm -f "$B/flashed.stamp"
 python -m esptool --chip esp32p4 -p "$PORT" -b 460800 \
