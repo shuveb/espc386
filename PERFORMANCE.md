@@ -541,6 +541,12 @@ Profiler off, the state that is in the tree:
 | Landmark CPU, `jit` | | | 104 MHz AT (104.30) |
 | Doom full-size view, high detail (`BIG=1`), `jit` | | | 4.51 (was 3.2 with `y`) |
 
+**The drive panel (2026-12-05)** costs Doom nothing that can be measured: `jit` with
+the panel on (the default) 15.82 and 15.72 frames/s (`doombench.sh panel-on`,
+`panel-on2`), against the 15.61 and 15.71 above from before it. It draws a few
+hundred pixels when a light changes, on the display task's core. No late HDMI frame
+in the second run after the two at start.
+
 - The "epoch" (`pd_ep`) is how the pre-decoded blocks learn that code may have been
   written: when it moves, each block is compared with its code byte for byte the next
   time it runs, and the JIT's native blocks all go through `jit_h_enter`. It moved

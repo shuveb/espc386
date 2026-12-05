@@ -665,13 +665,18 @@ because the test before it had written to the flash floppy). Late HDMI frames: n
 file, gaps up to 78 ms (what "Blue flashes" expected of flash writes, now measured):
 the same with the panel off (27 and 6 for a copy and a delete, against 23 and 9 on),
 so it is not the panel.
-The small Monokai version, flashed the same day (firmware only): seen on HDMI in the
-`4:3` view after a start into FreeDOS, in the top left corner, the four drives with
-their names and drawings. Nothing else of it was run on the board.
-**Not checked:** the small version in `1x` and `square` and its lights; graphics modes with the panel; a floppy changed from the overlay and
-from the web while watching the panel; a light going out while the overlay is open;
-the panel turned off and on from the overlay and the page; `cda`/`hdc` in the ini;
-Doom's score (`doombench.sh`) against the last one.
+The small Monokai version, the same day: the panel in `1x`, `4:3` and `square` in
+text mode and beside Doom's graphics; lights (C: read while Doom loads, A: read at
+boot, in HDMI snapshots: a lit bar is small, sample its place rather than look); no
+light left on when the overlay opens in the middle of `dir c: /s`; a floppy put in B:
+from the API while the overlay is open shows in the panel at once; the panel turned
+off and on from the overlay's settings page and from the API; Doom 15.82 and 15.72
+frames/s with the panel on (15.61 and 15.71 before it: `PERFORMANCE.md`), no late
+HDMI frame in the second run.
+**Not checked:** the page in a browser turning the panel off (the API call it makes
+was; the page against the mock); a floppy changed from the overlay's picker while
+watching the panel; `cda`/`hdc` in the ini; `webapi-test.sh` since the panel became
+88 columns (its sizes changed: 1192x662).
 
 ## Internal RAM
 
