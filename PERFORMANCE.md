@@ -418,6 +418,161 @@ about 1200, `i386_main` 1716.
 The DSI controller's read-out of the HDMI frame buffer is DMA, so it uses no CPU time
 and is invisible here.
 
+## Where the emulator's time goes (profile)
+
+2026-12-04, branch `emu-perf`. Until now only scores were measured; this looks inside
+core 1. `esp/main/perfdbg.c` (`PERF_DEBUG` in the board header, off) does three things
+while the PC is in its first graphics mode, which is `doombench.sh`'s timed part, and
+prints them when it leaves it:
+
+- a timer interrupt on core 1 notes where the emulator was, 2053 times a second;
+- the core's cycle and instruction counters, and the emulator's count of guest
+  instructions;
+- the cache's own counters (L1 of each core, L2), added up twice a second.
+
+```sh
+# board header: #define PERF_DEBUG, build, then
+UNTIL='vga: mode 2[\s\S]*perf: end' dos/doombench.sh <label>
+dos/tools/perfreport.py dos/out/bench/<label>.log [<the ELF of that build>]
+```
+
+`dm perf cal` measures what memory costs, `dm perf hdmi off|on` stops and starts the
+read-out of the HDMI frame buffer (colour bars meanwhile, the link stays up, the
+picture comes back in place), `dm perf start|stop` sample at any time.
+
+**What the cache counters count** (found with `dm perf cal`, whose accesses are known):
+the "miss" counters of L1 count CPU cycles spent waiting for a miss, not misses (200,000
+PSRAM reads of 855 ns: 56 million); those of L2 the same in units of about two cycles.
+The "next level read" counters are the fills, the real number of misses. Core 1's L1
+instruction hit counter stays at 0 without the JIT. The L1 waits include the L2 waits.
+
+**What memory costs** (random words, core 0, ns each over the 31 to 34 ns of the loop):
+
+| Where the word is | Read | Write |
+|---|---|---|
+| L1 data cache (16 KB buffer) | 0 | 0 |
+| L2 cache only (256 KB buffer) | +21 | +3 |
+| PSRAM (4 MB buffer) | 510 to 820 | 1300 to 1800 |
+
+A write to a line that is not in the cache pays for the line pushed out as well. The
+PSRAM figures moved that much between two runs, with the read-out on and off in no
+clear order. A line from flash costs about 3.4 µs (from the counters in Doom).
+
+**Doom quick test, one run each, profiler on** (it costs about 1.4%: 12.34 against
+12.5 frames/s):
+
+| | `y` | `pd` | `jit` (`JIT_HOT` 2000) | `y`, HDMI read-out stopped |
+|---|---|---|---|---|
+| Label | `perf-y-g` | `perf-pd-g` | `perf-jit-g` | `perf-y-hdmioff1` |
+| Doom frames/s | 12.34 | 12.71 | 12.51 | 12.59 |
+| Guest instructions a second | 4.1 million | 4.2 | 4.2 | – |
+| CPU cycles a guest instruction | 88 | 85 | 85 | – |
+| Host instructions a guest instruction | 61 | 54 | 45 | – |
+| Host instructions a cycle | 0.69 | 0.63 | 0.53 | 0.70 |
+| Waiting for instructions (L1) | 8.3% of cycles | 9.2% | 21.3% | – |
+| Waiting for data (L1) | 2.2% | 9.7% | 11.1% | – |
+| of it PSRAM (L2 data) | about 2% | about 8% | about 10% | – |
+| of it flash or PSRAM code (L2 instr.) | about 1.8% | about 4% | about 11% | – |
+| L1 instruction fills | 68 million | 51 | 100 | – |
+| Samples in `fast_exec` | 86.7% | 80.6% | 39.8% | – |
+| Samples in JIT code (PSRAM) | – | – | 27.5%, `jit_h_enter` 6.8% | – |
+| Samples in `vga_mem_write` | 4.4% | 4.9% | 5.2% | – |
+
+(`perf-y1` and `perf-jit1`, the same builds before the guest count was added, gave
+12.33 and 12.66.)
+
+What it says:
+
+- **Doom is not held back by memory.** The guess was PSRAM behind a 512 KB cache.
+  With `y` the emulator waits for caches 10.5% of its cycles, and PSRAM is about 2% of
+  them. The rest is executing host instructions.
+- **A guest instruction costs 88 cycles, 61 host instructions.** That is the number
+  to bring down. 4.1 million guest instructions a second is a 386's speed, which is
+  what Doom's 12 frames/s in the small view looks like. (`jit.md`'s host figure of
+  12.9 thousand million instructions for Doom is 17 times the board's count a tick
+  and is not the same measure: not looked into.)
+- **No hot spot.** The samples lie flat over the handlers for `mov`, the arithmetic
+  group, conditional jumps, `push`/`pop` and the address calculation
+  (`fast_ops.h`, `fast.h`); the top source line has 3.4%.
+- **`fast_exec` is 240 KB of code**, one function; the L1 instruction cache is far
+  smaller (16 KB a core, from memory, not checked), so a handler is often fetched
+  from L2: 68 million fills, about 15 cycles each, 8% of the time (19% at an idle
+  DOS prompt, where less else happens).
+- **The HDMI read-out costs Doom 2%** (12.59 against 12.34 with it stopped). A
+  smaller HDMI mode could win back a part of that only: not worth it.
+- **The JIT trades host instructions for cache waits.** It needs a quarter fewer host
+  instructions than `y` (45 against 61) but waits a third of its cycles (21%
+  instructions, 11% data): its code is in PSRAM, and a block with its tables is far
+  from small. The JIT's own counter says about 90% of guest instructions run in
+  compiled blocks (38 of 42 million in 10 s), yet 40% of the samples are still in
+  `fast_exec` and 7% in `jit_h_enter`: the tenth outside costs as much as the nine
+  tenths inside, or going in and out does. Not separated.
+- `pd` saves host instructions as well (54) and pays for its tables in data waits
+  (9.7% against 2.2%).
+
+Not done: the same for Landmark (the real-mode loop the JIT is good at), a second run
+of each, the full-size view. About 0.2% of the samples are lost on the serial line
+(the report says so).
+
+Seen on the way: internal heap 15 KB free and "internal for DMA" 3.9 KB free
+(largest 3.7 KB) on the normal build with the profiler off, less than the 27 KB and
+11 KB `CLAUDE.md` gives. Not caused by this change; not looked into.
+
+### What came of it: longer rounds, and blocks compared less often (2026-12-04)
+
+Doom quick test, one run each. First table with the profiler on (it costs about
+1.4%), each row on top of the one above:
+
+| Change | `y` | `pd` | `jit` |
+|---|---|---|---|
+| before | 12.34 | 12.71 | 12.51 |
+| `PC_STEP_COUNT` 4096 (was 512): guest instructions between two rounds of the devices | 12.84 | 13.54 | 13.60 |
+| an OUT to the VGA's ports (3B0-3DF) no longer has every block compared again | – | 14.13 | 14.31 |
+| tiny386's stores say whether they reached code (`I386_STORED`) instead of every slow instruction and far transfer counting as one that did | – | 14.26 | 14.27 |
+| `pd_get()` does not compare a block found unchanged since the epoch last moved; OUT to the timer and the interrupt controllers exempt | – | 14.38 | 14.34 |
+| the epoch moves at `fast_exec`'s entry only when RAM was written from outside (`cpui386_ram_dirty`: DMA, BIOS reload, reset) | – | 14.80 | 15.08 |
+
+Profiler off, the state that is in the tree:
+
+| | `y` | `pd` | `jit` |
+|---|---|---|---|
+| Doom quick test, frames/s | 13.01 | 15.00 | 15.61 (15.71 second run) |
+| against `y` at the start of the day (12.48) | +4% | +20% | +25% |
+| Landmark CPU, `jit` | | | 104 MHz AT (104.30) |
+| Doom full-size view, high detail (`BIG=1`), `jit` | | | 4.51 (was 3.2 with `y`) |
+
+- The "epoch" (`pd_ep`) is how the pre-decoded blocks learn that code may have been
+  written: when it moves, each block is compared with its code byte for byte the next
+  time it runs, and the JIT's native blocks all go through `jit_h_enter`. It moved
+  5,500 times a second in the demo and moves about 125 times now. The causes were
+  counted first (`sysmon:   jit epoch moved: ...`, with `JIT_MON`): the timer interrupt
+  (140 a second, each some 20 instructions by tiny386, 10 far transfers and 3 OUTs)
+  and the entry to `fast_exec` after every round of the devices.
+- Cutting the causes alone gave nothing (the fourth row): the compare was in
+  `pd_get()`, on every lookup, and every RET looks up. Found in the profile, where
+  `pd_same1` stayed at 6%.
+- In the `jit` build now: 70.5 cycles and 36.8 host instructions a guest instruction
+  (85 and 45 before), `jit_h_enter` 1.2% (6.8%), the compare 2.4%. `fast_exec` is
+  still 43% and native code 33%, with 22% of all cycles waiting for instructions
+  (the code is in PSRAM): the next places to look.
+- Checked on the Mac after each step with the lockstep builds, Doom's short demo:
+  `USE_FAST=pd -DFAST_VERIFY` 1.8 thousand million instructions, `USE_FAST=jit
+  -DJIT_VERIFY` 225 million native runs, none differ.
+- **Not checked:** game pacing and sound with rounds of 4096 (the devices are looked
+  at about every millisecond; needs ears and a hand), Landmark and other programs
+  with `pd`, anything that loads code by DMA other than through the BIOS (a floppy
+  read in a program that then runs what it read: the flag is set in `i8257.c`, but
+  the IDE and the floppy's PIO paths store through the CPU's own string
+  instructions, which is covered), the reference board's build.
+- The default core is `jit` since 2026-12-05 (`y` until then). `jit` is a quarter faster in Doom and 60% in
+  Landmark.
+
+**Late HDMI frames with the JIT, fixed on the way.** With `USE_FAST=jit` a frame came
+late at every `sysmon` report once Doom ran (5 in a run, 14 in a longer one):
+`heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)` walks the PSRAM heap under its
+lock, and the JIT's code is thousands of blocks there. JIT builds leave "largest"
+out of the line; the next run had none after the two at start-up.
+
 ## Open questions
 
 - **The hand-started run of build 02 scored 66.4, the automatic runs 52–54.** Not
@@ -444,3 +599,36 @@ and is invisible here.
   ruled out because few monitors accept it.
 - Text mode: a reloaded font shows up to eight refreshes late (the font is summed
   every eighth refresh); shorten if a program looks wrong.
+
+### Emulator speed: what is left (noted 2026-12-05, none tried)
+
+From the `jit` build's Doom profile of 2026-12-04 ("What came of it" above). The
+gains are estimates, not measurements; together perhaps 20 to 35% in Doom.
+
+1. **The interpreter loop is still 43% of the time** although native code runs most
+   of the instructions. A block's native part ends at the first instruction the JIT
+   cannot compile, and going from one native block to the next passes through the
+   dispatcher. Count which instruction kinds end blocks most often and compile
+   those; link native blocks to each other directly. Estimate 10 to 20%. Start here.
+2. **Native code waits for instruction fetch: 22% of all cycles.** It is in PSRAM and
+   bulky (1.5 MB for 900 blocks). Make it denser: rare paths (TLB miss, the check
+   for stores to code) out of line in shared stubs, flags computed only when read.
+   Estimate 5 to 10%. Internal RAM has no room for it.
+3. **VGA memory writes, 7 to 8%.** Doom draws through the planar path a byte at a
+   time by a general function; a short path for write mode 0 without masks or logic
+   operations. Estimate 3 to 4%.
+4. **Small ones, 1 to 3% each:** the compares that remain (2.4%), TLB misses (1.9%),
+   compiling on core 0 instead of stopping the emulator (compiling is about 2%),
+   compiler options for `fast.c`.
+5. **What is seen:** `gfx_fps` is 10 and Doom now makes 15 frames a second; at 15
+   the frames already paid for are shown. Its cost to the emulator is not measured.
+6. **Past that, a redesign:** traces across blocks, guest registers kept in host
+   registers between them. Weeks, and the lockstep verifier has to follow.
+
+Not worth the time: the HDMI read-out (2% in all), SIMD and the PPA (scaled views
+only, a few percent), a smaller L2 cache (6% slower), the plain `y` core (near what
+an interpreter does on this chip).
+
+Open before any of it: game pacing and sound with `PC_STEP_COUNT` 4096 checked by
+hand (done by the user 2026-12-05 on the `y` build: games and Windows; `jit` is the
+default from then on).

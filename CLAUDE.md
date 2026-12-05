@@ -25,7 +25,8 @@ settings (picture size on HDMI, volume) changed from the same two places.
     (host test of the HDMI picture scaler), `settings-test.sh` (host test of the
     settings store, with a stand-in for NVS), `webapi-test.sh`
     (the HTTP API against a running board), `lbatest/` (a DOS program that checks
-    sectors past 4 GB of a disk), benchmark helpers.
+    sectors past 4 GB of a disk), `perfreport.py` (names for a profile taken with
+    `PERF_DEBUG`), benchmark helpers.
   - `downloads/` (ignored) — original archives; URLs and checksums in `SOURCES.md`.
 - `patches/esp-idf/` — changes applied to the IDF tree on top of tiny386's own IDF patch.
 - `board_info/manual/ESP32-P4-PC-user-manual.md` — the Olimex manual converted to Markdown
@@ -54,7 +55,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/perfdbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
 `esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
 `dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
@@ -68,7 +69,11 @@ Upstream files the port edits (re-check these after a pull):
 - `ide.c`, `ide.h` — `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
   disk image while running; the block of `#define`s after the includes that sends its
   `fopen`/`fseeko`/`fread`/... to `esp/main/imgio.c` (image files past 2 GB).
-- `pc.c`, `pc.h` — `pc_change_hd()`, `pc->fill_cmos`.
+- `pc.c`, `pc.h` — `pc_change_hd()`, `pc->fill_cmos`; `PC_STEP_COUNT` can come from the
+  board header (4096 here); `cpui386_ram_dirty` set in `load_bios_and_reset()`.
+- `i386.c` — `I386_STORED()`/`I386_STORED_ANY()` after its stores and OUTs (nothing
+  unless `fast/fast.c` defines them). `i8257.c` — `cpui386_ram_dirty` set when DMA
+  writes RAM (`FAST_PD`).
 - `misc.c`, `misc.h` — `emulink_floppy_drives()` (`fd_always`: the BIOS is told both
   floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
   attach closes the file on a bad size and aborts a transfer in progress.
@@ -76,8 +81,10 @@ Upstream files the port edits (re-check these after a pull):
   `i2s_set_volume()` (the codec handle is a file-level variable for it); the
   `AUDIO_DEBUG` blocks.
 - `adlib.c` — `audiodbg_opl()` in `adlib_write()` under `AUDIO_DEBUG`.
+- `esp/main/dmconsole.c`, `esp_main.c` — `dm perf ...` and `perfdbg_init()` under `PERF_DEBUG`.
 - `main.c`, `i386.c`, `Makefile`, `fast/` — the JIT: `USE_FAST=jit`,
-  `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`.
+  `TINY386_DUMP_SECS`, the `jv_nofuse` switch for `JIT_VERIFY`; when blocks are
+  compared with their code again (see "Build and flash").
 - `esp/main/storage.c` — `SD_SLOT` and `SD_PWR_GPIO` blocks; under `USE_DISKMGR` flash
   storage is always mounted (also with a card), 10 open VFS files (images do not count: `imgio.c`), `card = NULL` when the
   mount fails; `storage_sd_unreadable` and `storage_sd_format()` (a card with no
@@ -99,7 +106,7 @@ Upstream files the port edits (re-check these after a pull):
   (and does not call it when nothing changed) instead of always the whole screen;
   `VGA_PICTURE_HOOK` (both refresh functions tell the display driver which part of the
   buffer the video mode fills) and `VGA_GRAPHIC_FPS_VAR` (the cap read from a
-  variable): see "Settings".
+  variable): see "Settings"; `perfdbg_mode()` beside the mode log line (`PERF_DEBUG`).
 - `esp/dependencies.lock` — rewritten by every build; not a real change, left uncommitted
   (the submodule is set to `ignore = dirty` for this reason).
 
@@ -149,11 +156,22 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
   `pd` = fast path with pre-decoding, `jit` = `pd` plus native code for hot blocks
   (SLJIT, `tiny386/sljit/`, `fast/fast_jit.h`; code lives in PSRAM, `esp/main/jit_mem.c`;
   Landmark +60%, Doom no gain: `PERFORMANCE.md`), `n` = plain interpreter (`i386.c`). The port added
-  this option to `esp/main/CMakeLists.txt`; it defaults to `y` for `olimexp4pc` and `n`
+  this option to `esp/main/CMakeLists.txt`; it defaults to `jit` for `olimexp4pc` (since 2026-12-05; `y` before) and `n`
   for other boards, and CMake caches it per build directory. Pre-decoding gave no gain
   in Landmark on this board but is 5% faster than `y` in Doom (13.17 against 12.48
   frames/s, one run, 2026-12-02); it takes about 3 MB of the emulator's PSRAM pool, so
   `PSRAM_ALLOC_LEN` is 24 MB with `pd` and 20 MB otherwise. Measurements are in `PERFORMANCE.md`.
+  **Since 2026-12-04 `pd` and `jit` are well ahead in Doom** (15.00 and 15.61 against
+  13.01 for `y`), and `jit` is the default.
+- **`pd`/`jit` keep decoded copies of code and must hear of every store to RAM.** The
+  fast path's own stores check a map of code lines; tiny386's (`i386.c`) report
+  through `I386_STORED`; anything else that writes the PC's RAM (a device doing DMA,
+  a loader) must set `cpui386_ram_dirty`, and an OUT moves the epoch unless its port
+  is on the list in `FAST_WROTE_OUT` (VGA, timer, interrupt controllers: devices
+  that never write RAM). A new device that writes RAM without either runs stale
+  code. After a change there, run the lockstep builds on the Mac (`make
+  tiny386_headless USE_FAST=pd CFLAGS_="... -DFAST_VERIFY"`, `USE_FAST=jit` with
+  `-DJIT_VERIFY`; delete `*.o` and `fast/fast.o` between variants).
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
@@ -678,7 +696,9 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   its cache flush), an `hdmi` line (frames sent, shortest and longest time between
   two, late ones; each late one gets a line with its time) and a `graphics` line
   (pictures looked at, drawn whole, lines drawn). It needs the FreeRTOS run-time stats options
-  set in `sdkconfig.olimexp4pc`. FreeRTOS only updates a task's counter when the task is
+  set in `sdkconfig.olimexp4pc`. JIT builds add two `jit` lines (runs, blocks, and
+  what moved the code epoch) and leave the PSRAM heap's "largest" out: that call
+  made a frame late at every report. FreeRTOS only updates a task's counter when the task is
   switched out, so the emulator task (which never yields) would read 0; `sysmon.c`
   credits each core's unaccounted time to the highest-priority runnable task pinned
   there. Interrupt time is charged to the interrupted task, and DMA work (HDMI read-out)
@@ -704,6 +724,20 @@ known-good reference; its `bsp_display_new()` is the function to bisect against.
   32-byte header, the samples, the writes, three times per buffer: see
   `audiodbg_part()`). Its I2S callbacks do not register (the codec library has the
   channel enabled by then), so "overflows" stays 0.
+
+- **Where the emulator's time goes: `PERF_DEBUG`** in the board header (off;
+  `perfdbg.c`). While the PC is in its first graphics mode a timer interrupt on core 1
+  samples the emulator's program counter 2053 times a second, and the cache's hit and
+  miss counters, the core's cycle and instruction counters and the guest instruction
+  count are added up; all of it is printed between `perf: begin` and `perf: end` when
+  the PC leaves that mode. Run `UNTIL='vga: mode 2[\s\S]*perf: end' dos/doombench.sh
+  <label>`, then `dos/tools/perfreport.py dos/out/bench/<label>.log <elf>` (keep a
+  copy of the build's ELF: the addresses are that build's). `dm perf start|stop` do
+  the same by hand, `dm perf cal` times reads and writes in L1, L2 and PSRAM,
+  `dm perf hdmi off|on` stops the frame buffer's read-out (colour bars; with
+  `PERF_HDMI_OFF` it is stopped for the sampled time). The cache's "miss" counters
+  count cycles waited, not misses; the fills are the misses. It costs Doom about
+  1.4%. Results in `PERFORMANCE.md`, "Where the emulator's time goes".
 
 - **Graphics speed: `dos/doombench.sh <label>`** runs a 420-tick Doom timedemo through
   `bench.sh` and prints the frames per second; under 1.5 minutes a run, repeats
