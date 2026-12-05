@@ -22,7 +22,8 @@ settings (picture size on HDMI, volume) changed from the same two places.
     and FAT32 boot sectors, for the board's bootable hard disk images; committed, needs
     `nasm` to rebuild).
   - `tools/` — `mkfat16-test.sh` (host test of the image formatter), `scale-test.sh`
-    (host test of the HDMI picture scaler), `settings-test.sh` (host test of the
+    (host test of the HDMI picture scaler), `panel-test.sh` (host test of the drive
+    panel beside the picture; with a file name it also writes a picture of it), `settings-test.sh` (host test of the
     settings store, with a stand-in for NVS), `webapi-test.sh`
     (the HTTP API against a running board), `lbatest/` (a DOS program that checks
     sectors past 4 GB of a disk), `perfreport.py` (names for a profile taken with
@@ -55,7 +56,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/perfdbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/drivepanel.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/perfdbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
 `esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
 `dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
@@ -70,7 +71,8 @@ Upstream files the port edits (re-check these after a pull):
   file makes an empty drive, `ide_change_cd()` returns a result and takes NULL
   (eject), TEST UNIT READY and the READs answer "no medium" for an empty drive,
   `ua_reported` (a unit attention fails one command, not all until REQUEST SENSE),
-  `nb_sectors` set for a CD. `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
+  `nb_sectors` set for a CD. `ide_activity()` before each read and write of an image
+  (`DISK_ACTIVITY_HOOK`: the drive panel's lights). `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
   disk image while running; the block of `#define`s after the includes that sends its
   `fopen`/`fseeko`/`fread`/... to `esp/main/imgio.c` (image files past 2 GB).
 - `pc.c`, `pc.h` — `pc_change_hd()`, `pc_change_cd()`, a CD drive with no file is
@@ -81,7 +83,8 @@ Upstream files the port edits (re-check these after a pull):
   writes RAM (`FAST_PD`).
 - `misc.c`, `misc.h` — `emulink_floppy_drives()` (`fd_always`: the BIOS is told both
   floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
-  attach closes the file on a bad size and aborts a transfer in progress.
+  attach closes the file on a bad size and aborts a transfer in progress;
+  `DISK_ACTIVITY_HOOK` at the floppy read and write.
 - `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`;
   `i2s_set_volume()` (the codec handle is a file-level variable for it); the
   `AUDIO_DEBUG` blocks.
@@ -378,7 +381,8 @@ How it works, and what to keep in mind when changing it:
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
 - `dos/tools/webapi-test.sh [http://address]` runs the API against the board (261
-  checks with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
+  checks at the last run; the drive panel's four came after it, 265 if the count holds,
+  with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
   card the only format request with `erase` in it names a file system that is
@@ -535,6 +539,7 @@ NVS holds, so lists grow at the end only. Stored in NVS
 | `filter` | `sharp`, `smooth` | `smooth` | How a scaled picture is made |
 | `gfx_fps` | 5 to 30 | 10 | Looks at a graphics picture a second (`VGA_GRAPHIC_FPS_CAP` is the default) |
 | `volume` | 0 to 100 | 80 | ES8311 output; 0 mutes |
+| `panel` | `off`, `on` | `on` | The drive panel left of the picture ("Drive panel") |
 
 Rules, and what to keep in mind:
 
@@ -544,7 +549,8 @@ Rules, and what to keep in mind:
   (800x600 buffer, a pixel for a pixel, centred). `4:3` scales the video mode's part of
   the buffer to 960x720, the shape a PC monitor gives every mode. `square` scales it as
   far as it goes with the shape of the picture as vga.c draws it (640x400 to 1152x720,
-  720x400 text to 1280x711, 640x350 to 1280x700: the width stops those two). vga.c
+  720x400 text to 1280x711, 640x350 to 1280x700: the width stops those two; with the
+  drive panel on they are 1160x644 and 1160x634, see "Drive panel"). vga.c
   draws 320x200 and 640x200 modes as 640x400, so `square` gives a 640x200 mode
   pixels twice as high as wide. Do not add a size that fills the frame by changing
   the shape.
@@ -599,6 +605,53 @@ between text and graphics in a scaled view, the overlay over a mode smaller than
 its window (the `lcd_view_hold()` path), a view changed from the web while the
 overlay is open, a codec or NVS failure on the board (`settings-test.sh` only), no
 memory for the scaler.
+
+## Drive panel
+
+The black bar left of the PC's picture on HDMI shows the drives (the `panel` setting,
+on by default; off gives the plain black bar): an "ESPC386" mark, then for A:, B:, C:,
+D: and the CD drive a small drawing (floppy, hard disk, CD), the letter ("CD" for the
+CD drive), a green light for reads and a red one for writes (the CD drive: read only),
+and the name of the image in the drive. Floppy and
+CD drives are always shown (an outline and "empty" with nothing in them), a hard disk
+only when it has an image. A drive the ini fixed is drawn as what it is
+(`diskmgr_drive_media()`: a CD as C: with `cda`, a hard disk labelled "HD" in the CD
+drive's place with `hdc`); a fourth IDE drive (`hdd`) is not the disk manager's and is
+not shown. **It is dark on purpose** (dim colours on the bar's black, the lights
+the brightest thing): do not make it brighter, it must not pull the eye from the picture.
+
+- `drivepanel.c` draws (no IDF in it: `dos/tools/panel-test.sh` builds it on the Mac,
+  checks that it writes only its strip, that drawing what changed gives the same frame
+  as drawing all, and with a file name writes a PPM to look at). It draws straight
+  into the RGB888 frame, only what differs from what is there: a light is 6 lines.
+- `lcd_hdmi_lt8912b.c` feeds it (`lcd_panel_poll()`): the images from the disk manager
+  twice a second, the lights from counters that `ide.c` and `misc.c` bump at every
+  read and write of an image (`DISK_ACTIVITY_HOOK` in the board header,
+  `disk_activity()`; unit 0 to 4 are the disk manager's drives). A light stays on
+  120 ms after the last access (`DPANEL_LED_MS`), so one sector can be seen.
+- **Only the task that draws calls `lcd_panel_poll()`**, as with `lcd_view_sync()`:
+  the display task after each refresh, the overlay in `show()` and while it waits for
+  a key (`getkey()`: or a light would stay on, the PC being paused). Its flushes are 16
+  lines at a time ("Blue flashes"). A cleared frame (`hdmi_clear()`) must be followed
+  by `dpanel_forget()`.
+- The strip is 120 columns (`DPANEL_W`) in the middle of the bar: the bar is 240 wide
+  in `1x`, 160 in `4:3`. **In `square` a picture that would leave under 120 is fitted
+  into the 1160 columns right of the strip** (`hdmi_scale_fit_beside()`): 640x400 is
+  still 1152x720, 60 columns right of the middle; 720x400 text is 1160x644 and 640x350
+  1160x634. With the panel off they are as before. The shape is kept either way.
+- The settings page of the overlay has no spare row now (the static assert in
+  `overlay.c` fails with a sixth setting): give up one of its blank rows, or raise
+  `ROWS`, which makes the window higher than the 512x352 the `lcd_view_hold()` rule in
+  "Settings" is written for.
+- What cannot be shown is logged once, not drawn: a bar under 120 columns, more drives
+  than fit (`dpanel_update()` returns -1), disk activity of a unit that is none.
+
+**Not checked on the board** (built only, 2026-12-05: the board was busy): all of it.
+To check: the panel in `1x`, `4:3` and `square`, in text and graphics; the lights with
+a floppy, a hard disk and a CD read and a write; a floppy changed from the overlay and
+from the web; a light going out while the overlay is open; the panel turned off and
+on from the overlay, the page and `dm set panel off`; `cda`/`hdc` in the ini; late HDMI frames with the lights busy (`sysmon:   hdmi`); Doom's score
+(`doombench.sh`) against the last one.
 
 ## Internal RAM
 

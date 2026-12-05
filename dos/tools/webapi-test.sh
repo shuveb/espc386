@@ -105,12 +105,12 @@ t 200 POST /api/time -d '{"local":"'"$(date +%Y-%m-%dT%H:%M:%S)"'"}'
 
 # settings: in force at once, stored, refused when the value is none of the
 # setting's (the picture is never stretched: there is no such size)
-t 200 GET /api/settings; has '"key":"scale"'; has '"key":"filter"'; has '"key":"gfx_fps"'; has '"key":"volume"'; has '"picture":"'
+t 200 GET /api/settings; has '"key":"scale"'; has '"key":"filter"'; has '"key":"gfx_fps"'; has '"key":"volume"'; has '"key":"panel"'; has '"picture":"'
 t 200 POST /api/settings -d '{"scale":"4:3","filter":"sharp","gfx_fps":20,"volume":35}'
 has '"value":"4:3"'; has '"value":"sharp"'; has '"value":20'; has '"value":35'
 sleep 1     # (the display task takes the view up at its next refresh)
 t 200 GET /api/settings; has 'shown 960x720'
-t 200 POST /api/settings -d '{"scale":"square"}'; has '"value":"square"'; has '"value":35'
+t 200 POST /api/settings -d '{"scale":"square","panel":"off"}'; has '"value":"square"'; has '"value":35'; has '"value":"off"'
 sleep 1
 t 200 GET /api/settings
 shown=$(sed -n 's/.*"picture":"\([0-9]*\)x\([0-9]*\) shown \([0-9]*\)x\([0-9]*\)".*/\1 \2 \3 \4/p' "$tmp/body")
@@ -124,6 +124,23 @@ if [ $# = 4 ]; then
 else
 	bad "no picture size in $(head -c 300 "$tmp/body")"
 fi
+# the drive panel on: the picture leaves it 120 columns, so the width stops at 1160
+t 200 POST /api/settings -d '{"panel":"on"}'; has '"key":"panel"[^}]*"value":"on"'
+sleep 1
+t 200 GET /api/settings
+set -- $(sed -n 's/.*"picture":"\([0-9]*\)x\([0-9]*\) shown \([0-9]*\)x\([0-9]*\)".*/\1 \2 \3 \4/p' "$tmp/body")
+if [ $# = 4 ]; then
+	[ $(( $3 * $2 - $1 * $4 )) -ge $(( -4 * $2 )) ] && [ $(( $3 * $2 - $1 * $4 )) -le $(( $1 )) ] ||
+		bad "square pixels beside the drive panel: $1x$2 shown $3x$4 is another shape"
+	[ "$3" -le 1160 ] && { [ "$4" = 720 ] || [ "$3" -ge 1156 ]; } ||
+		bad "square pixels beside the drive panel: $3x$4 is not as big as fits in 1160x720"
+	# (in DOS's text mode the panel shows in the size: 1280x711 without it)
+	[ "$1x$2" != 720x400 ] || [ "$3x$4" = 1160x644 ] || bad "720x400 text beside the drive panel is $3x$4, not 1160x644"
+else
+	bad "no picture size in $(head -c 300 "$tmp/body")"
+fi
+t 400 POST /api/settings -d '{"panel":"dim"}'
+t 400 POST /api/settings -d '{"panel":1}'
 t 400 POST /api/settings -d '{"scale":"stretch"}'
 t 400 POST /api/settings -d '{"volume":101}'
 t 400 POST /api/settings -d '{"volume":"80"}'
@@ -139,7 +156,7 @@ t 400 POST /api/settings -d '{"scale":null}'
 t 400 POST /api/settings -d '{"scale":"4:3","volume":101}'; has 'Not a value for volume'
 t 400 POST /api/settings -d '{"scale":"4:3","volume":true}'
 t 200 GET /api/settings; has '"key":"scale"[^}]*"value":"square"'; has '"key":"volume"[^}]*"value":35,'
-t 200 POST /api/settings/defaults; has '"value":"1x"'; has '"value":"smooth"'; has '"value":10'; has '"value":80'
+t 200 POST /api/settings/defaults; has '"value":"1x"'; has '"value":"smooth"'; has '"value":10'; has '"value":80'; has '"key":"panel"[^}]*"value":"on"'
 sleep 1
 t 200 GET /api/settings
 case $(cat "$tmp/body") in *'"picture":"'"${1}x${2} shown ${1}x${2}"'"'*) pass=$((pass + 1)) ;; *) bad "actual size: not ${1}x${2} shown as it is" ;; esac

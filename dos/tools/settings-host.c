@@ -79,6 +79,8 @@ const char *esp_err_to_name(esp_err_t e) { return e == ESP_OK ? "ESP_OK" : "ESP_
 
 static int view = -1, smooth = -1, view_calls, volume = -1, volume_calls, volume_fail;
 void lcd_view_set(int v, int s) { view = v; smooth = s; view_calls++; }
+static int panel = -1, panel_calls;
+void lcd_panel_set(int on) { panel = on; panel_calls++; }
 int i2s_set_volume(int percent) { volume = percent; volume_calls++; return volume_fail ? -1 : 0; }
 extern volatile int settings_graphics_fps;
 
@@ -97,7 +99,15 @@ int main(void)
 	/* a new board: the defaults, in force */
 	settings_init();
 	CHECK(settings_get(SET_SCALE) == HDMI_VIEW_1X && settings_get(SET_FILTER) == 1 &&
-	      settings_get(SET_GFX_FPS) == 10 && settings_get(SET_VOLUME) == 80, "the defaults");
+	      settings_get(SET_GFX_FPS) == 10 && settings_get(SET_VOLUME) == 80 &&
+	      settings_get(SET_PANEL) == 1 && panel == 1, "the defaults");
+	/* the drive panel: off and on, by name, and in force at once */
+	CHECK(settings_parse(SET_PANEL, "off", &v) == SET_OK && v == 0 && settings_set(SET_PANEL, v) == SET_OK && panel == 0,
+	      "panel off");
+	CHECK(settings_set(SET_PANEL, 2) == SET_ERR_VALUE && settings_parse(SET_PANEL, "1", &v) == SET_ERR_VALUE,
+	      "a panel value that is none");
+	CHECK(settings_set(SET_PANEL, settings_next(SET_PANEL, 1)) == SET_OK && panel == 1 && settings_find("panel") == SET_PANEL,
+	      "panel on again");
 	CHECK(view == HDMI_VIEW_1X && smooth == 1 && volume == 80 && settings_graphics_fps == 10,
 	      "the defaults did not reach the driver, the codec or vga.c (%d %d %d %d)", view, smooth, volume,
 	      (int) settings_graphics_fps);
@@ -199,15 +209,24 @@ int main(void)
 	      settings_get(SET_FILTER) == 1, "what was stored is not what a start reads");
 	CHECK(view == HDMI_VIEW_43 && smooth == 1 && volume == 35 && settings_graphics_fps == 7, "and it is not in force");
 
+	/* the drive panel turned off: stored, and off at the next start (the
+	   driver is told at start, or the panel would be there all the same) */
+	CHECK(settings_set(SET_PANEL, 0) == SET_OK && settings_save() == SET_OK && stored("panel") == 0, "panel off is not stored");
+	panel = -1;
+	settings_init();
+	CHECK(settings_get(SET_PANEL) == 0 && panel == 0, "panel off is not what a start reads and puts in force (%d)", panel);
+
 	/* a stored value this firmware does not take: the default, and that
 	   is written at the next save */
 	nvs_set_i32(1, "volume", 250);
 	nvs_set_i32(1, "scale", 9);
+	nvs_set_i32(1, "panel", 2);
 	settings_init();
-	CHECK(settings_get(SET_VOLUME) == 80 && settings_get(SET_SCALE) == HDMI_VIEW_1X && settings_get(SET_GFX_FPS) == 7,
+	CHECK(settings_get(SET_VOLUME) == 80 && settings_get(SET_SCALE) == HDMI_VIEW_1X && settings_get(SET_GFX_FPS) == 7 &&
+	      settings_get(SET_PANEL) == 1 && panel == 1,
 	      "stored values that are none are not replaced by the defaults");
-	CHECK(settings_save() == SET_OK && stored("volume") == 80 && stored("scale") == HDMI_VIEW_1X,
-	      "the defaults did not replace them in the store (%d, %d)", stored("volume"), stored("scale"));
+	CHECK(settings_save() == SET_OK && stored("volume") == 80 && stored("scale") == HDMI_VIEW_1X && stored("panel") == 1,
+	      "the defaults did not replace them in the store (%d, %d, %d)", stored("volume"), stored("scale"), stored("panel"));
 
 	/* a store that cannot be read: the defaults */
 	nvs_fail_open = 1;
@@ -224,12 +243,16 @@ int main(void)
 
 	/* back to the defaults: only what differs goes out, and it is stored */
 	settings_set(SET_SCALE, HDMI_VIEW_SQUARE);
-	volume_calls = view_calls = 0;
+	settings_set(SET_PANEL, 0);
+	volume_calls = view_calls = panel_calls = 0;
 	CHECK(settings_defaults() == SET_OK && settings_get(SET_SCALE) == HDMI_VIEW_1X && settings_get(SET_VOLUME) == 80 &&
 	      settings_get(SET_GFX_FPS) == 10 && volume == 80 && view == HDMI_VIEW_1X && settings_graphics_fps == 10,
 	      "the defaults are not back");
-	CHECK(volume_calls == 1 && view_calls == 1, "the defaults went out %d and %d times", volume_calls, view_calls);
-	CHECK(stored("gfx_fps") == 10 && stored("volume") == 80 && stored("scale") == HDMI_VIEW_1X, "the defaults are not stored");
+	CHECK(volume_calls == 1 && view_calls == 1 && panel_calls == 1, "the defaults went out %d, %d and %d times",
+	      volume_calls, view_calls, panel_calls);
+	CHECK(settings_get(SET_PANEL) == 1 && panel == 1, "the drive panel is not back on with the defaults");
+	CHECK(stored("gfx_fps") == 10 && stored("volume") == 80 && stored("scale") == HDMI_VIEW_1X && stored("panel") == 1,
+	      "the defaults are not stored");
 	settings_set(SET_VOLUME, 5);
 	settings_save();
 	nvs_fail_set = 1;
