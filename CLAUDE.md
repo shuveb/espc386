@@ -377,7 +377,7 @@ How it works, and what to keep in mind when changing it:
   card is never formatted (409), so a FAT32 card that should become exFAT is
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
-- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (245
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (261
   checks with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
@@ -450,13 +450,24 @@ The PC always has one ATAPI CD-ROM drive, the master of the second IDE channel
 tiny386's own emulation (`ide.c`), which the port made usable with no disc and with
 discs changed while running.
 
-- **Images are plain `.ISO` files** (2048-byte sectors) in `/sdcard/CDROM`, with
-  folders like `FLOPPY` and `HDD` (id `cdrom/GAMES/QUAKE.ISO`). No BIN/CUE, no audio
-  tracks, no CISO on the board (needs zlib). A size is a CD's when it is whole
-  2048-byte sectors, 17 at least (`diskmgr_cd_size()`); what is in the file is not
-  looked at. The image file limit is the card's (4 GB on FAT32), as for hard disks.
+- **A disc is one file**, `.ISO` or `.BIN`, in `/sdcard/CDROM`, with
+  folders like `FLOPPY` and `HDD` (id `cdrom/GAMES/QUAKE.ISO`): a plain image
+  (2048-byte sectors) or a **raw dump** (2352-byte sectors: the BIN of a BIN/CUE, a
+  CloneCD IMG). The drive tells the two by the file's first sector, not its name
+  (`bf_cd_detect()` in `ide.c`: the sync bytes, then Mode 1 with the data at byte 16
+  or Mode 2 XA at byte 24, by the mode byte and by where "CD001" is in sector 16),
+  and reads a raw dump as it is: nothing is converted. **No cue sheet is stored or
+  needed, there is no folder per disc, and audio tracks do not play** (the drive has
+  no CD audio: of a disc with music the data works; the user decided on this,
+  2026-12-05). No CISO on the board (needs zlib). A size is a CD's when it is whole
+  2048-byte or whole 2352-byte sectors, 17 at least (`diskmgr_cd_size()`); a file
+  that is only the second must begin with the sync bytes to go in the drive
+  (`cd_file_ok()`, 400), and nothing else in the file is looked at. The page takes a
+  `.bin` with or without its `.cue`, and a CloneCD `.img`, which it knows by the sync
+  bytes (`esp/web/src/lib/cdimage.ts`); a cue is only read for a warning about audio
+  tracks and to pick the data track's file. The image file limit is the card's (4 GB on FAT32), as for hard disks.
   None are built in.
-- **The extension goes with the top folder**: `.ISO` under `cdrom`, `.IMG` under
+- **The extension goes with the top folder**: `.ISO` or `.BIN` under `cdrom`, `.IMG` under
   `floppy` and `hdd` (`diskmgr_kind_name_ok()`); the other one is not listed, not
   taken (400) and counts as a foreign file when a folder is deleted. Nothing moves
   between the three tops.
@@ -488,11 +499,15 @@ Checked on the board (2026-12-05, 16 GB exFAT card): FreeDOS from the floppy and
 from a bootable 32 MB image made on the board finds the drive (`D: ESPCD001`); an
 ISO uploaded from the API, put in while DOS runs, listed and a 1 MB file copied off
 a second disc byte for byte (MD5); eject gives "drive not ready"; the disc is kept
-over a reset; the overlay's `CD:` line and picker; `webapi-test.sh` 245 of 245; the
-page's tests against the mock (516 checks); the `jc4880p443` build.
+over a reset; the overlay's `CD:` line and picker; the `jc4880p443` build (before
+the raw dumps came in). Raw dumps: a 104 MB Mode 1 BIN of a real CD uploaded as it
+was (4 minutes: 0.4 MB/s), a file copied off it byte for byte, Wolfenstein 3D started
+from it and from a small ISO; a made-up Mode 2 dump listed; a `.BIN` without sync
+bytes refused by the drive; `webapi-test.sh` 261 of 261; the page's tests against
+the mock (588 checks).
 **Not checked:** the page in a browser against the board (only the mock, and the API
-by script), an ISO of real size (hundreds of MB: upload in parts, read speed), one
-over 4 GB, booting from a CD (SeaBIOS lists the drive; the boot order tried floppy
+by script), the page's bin/cue drop against the board, a real Mode 2 (CloneCD) dump, an image
+of several hundred MB (upload in parts, read speed), one over 4 GB, booting from a CD (SeaBIOS lists the drive; the boot order tried floppy
 then hard disk), other guests (Windows 9x/NT) and their media-change handling, MSCDEX
 or other DOS drivers, `cdc`/`hdc` in the ini, a card without a `CDROM` folder that
 is write-protected.

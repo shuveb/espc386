@@ -53,7 +53,7 @@ wait_job() {
 	return 1
 }
 # everything this test makes, and an upload in parts left half-way
-ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG floppy/ZZTM.IMG cdrom/ZZT.ISO cdrom/ZZTR.ISO"
+ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG floppy/ZZTM.IMG cdrom/ZZT.ISO cdrom/ZZTR.ISO cdrom/ZZTB.BIN cdrom/ZZTN.BIN cdrom/ZZTB.ISO"
 sweep() {
 	curl -s -m 20 -o /dev/null -X DELETE "$B/api/upload"
 	for id in $ZZT; do curl -s -m 20 -o /dev/null -X DELETE "$B/api/images/$id"; done
@@ -465,6 +465,28 @@ else
 	t 400 POST /api/images -d '{"name":"ZZTE.IMG","size_mb":32,"kind":"empty","folder":"cdrom/ZZTDIR"}'
 	t 200 DELETE '/api/folders/cdrom/ZZTDIR?recursive=1'
 	t 404 GET /api/images/cdrom/ZZTDIR/ZZTR.ISO
+	# raw dumps (BIN/CUE without the cue): 2352-byte sectors that begin with
+	# the sync bytes; the drive takes them as they are, under either ending
+	{ for i in $(seq 20); do printf '\000\377\377\377\377\377\377\377\377\377\377\000\000\002\000\001'; head -c 2336 /dev/zero; done; } > "$tmp/raw.bin"
+	head -c 47040 /dev/urandom > "$tmp/nosync.bin"
+	t 400 PUT /api/images/hdd/ZZTB.BIN --data-binary @"$tmp/raw.bin"
+	t 400 PUT /api/images/cdrom/ZZTB.BIN -H 'Content-Length: 47041' --data-binary @"$tmp/raw.bin"
+	t 200 PUT /api/images/cdrom/ZZTB.BIN --data-binary @"$tmp/raw.bin"
+	t 200 GET /api/state; has '"id":"cdrom/ZZTB.BIN","name":"ZZTB.BIN","folder":"cdrom","dir":"cdrom","kind":"cd","size":47040'
+	t 200 GET /api/images/cdrom/ZZTB.BIN
+	cmp -s "$tmp/body" "$tmp/raw.bin" || bad "the raw CD image downloaded differs from the one uploaded"
+	t 400 GET '/api/fs/cdrom/ZZTB.BIN?path=/'
+	t 200 PUT /api/drive/e -d '{"image":"cdrom/ZZTB.BIN"}'
+	t 200 PUT /api/drive/e -d '{"image":null}'
+	t 200 POST /api/move -d '{"from":"cdrom/ZZTB.BIN","to":"cdrom/ZZTB.ISO"}'
+	t 200 PUT /api/drive/e -d '{"image":"cdrom/ZZTB.ISO"}'
+	t 200 PUT /api/drive/e -d '{"image":null}'
+	t 400 POST /api/move -d '{"from":"cdrom/ZZTB.ISO","to":"cdrom/ZZTB.IMG"}'
+	t 200 DELETE /api/images/cdrom/ZZTB.ISO
+	# the size of a raw dump without its sync bytes: uploaded, not a disc
+	t 200 PUT /api/images/cdrom/ZZTN.BIN --data-binary @"$tmp/nosync.bin"
+	t 400 PUT /api/drive/e -d '{"image":"cdrom/ZZTN.BIN"}'
+	t 200 DELETE /api/images/cdrom/ZZTN.BIN
 
 	# Images of 4 GB and more: FAT32 inside, and only on an exFAT card.
 	t 200 GET /api/state; has '"hd_sizes_mb":\[32,'
