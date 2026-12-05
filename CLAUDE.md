@@ -665,7 +665,10 @@ because the test before it had written to the flash floppy). Late HDMI frames: n
 file, gaps up to 78 ms (what "Blue flashes" expected of flash writes, now measured):
 the same with the panel off (27 and 6 for a copy and a delete, against 23 and 9 on),
 so it is not the panel.
-**Not checked:** graphics modes with the panel; a floppy changed from the overlay and
+The small Monokai version, flashed the same day (firmware only): seen on HDMI in the
+`4:3` view after a start into FreeDOS, in the top left corner, the four drives with
+their names and drawings. Nothing else of it was run on the board.
+**Not checked:** the small version in `1x` and `square` and its lights; graphics modes with the panel; a floppy changed from the overlay and
 from the web while watching the panel; a light going out while the overlay is open;
 the panel turned off and on from the overlay and the page; `cda`/`hdc` in the ini;
 Doom's score (`doombench.sh`) against the last one.
