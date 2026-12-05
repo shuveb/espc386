@@ -646,12 +646,19 @@ the brightest thing): do not make it brighter, it must not pull the eye from the
 - What cannot be shown is logged once, not drawn: a bar under 120 columns, more drives
   than fit (`dpanel_update()` returns -1), disk activity of a unit that is none.
 
-**Not checked on the board** (built only, 2026-12-05: the board was busy): all of it.
-To check: the panel in `1x`, `4:3` and `square`, in text and graphics; the lights with
-a floppy, a hard disk and a CD read and a write; a floppy changed from the overlay and
-from the web; a light going out while the overlay is open; the panel turned off and
-on from the overlay, the page and `dm set panel off`; `cda`/`hdc` in the ini; late HDMI frames with the lights busy (`sysmon:   hdmi`); Doom's score
-(`doombench.sh`) against the last one.
+Checked on the board (2026-12-05, after a full flash, `1x` view, text mode, while
+another job booted Windows 95's setup from a CD image): the panel at the left with the
+mark, A: `freedos.img`, B: empty (outline), C: `hd.img`, CD empty and then
+`W95_OSR2.ISO` within a moment of the disc going in; the CD's read light caught lit in
+one of six HDMI snapshots during the boot; `settings:` logs "drive panel on"; `dm set`
+lists `panel`; no late HDMI frame in four `sysmon` reports with the panel on (the two
+at 2.8 s after reset are the ones seen on most starts before).
+**Not checked** (the board was in use): the panel in `4:3` and `square`, and in
+graphics; a floppy's and a hard disk's lights, a write light; a floppy changed from
+the overlay and from the web; a light going out while the overlay is open; the panel
+turned off and on (overlay, page, `dm set panel off`); `cda`/`hdc` in the ini; late
+HDMI frames with the lights busy for long; Doom's score (`doombench.sh`) against the
+last one; `webapi-test.sh` with its new checks.
 
 ## Internal RAM
 
