@@ -8,8 +8,8 @@
 # image (whole and in parts), makes hard disk images (32 MB, and 4 GB when the
 # card is exFAT and has the room), puts files into them and deletes everything
 # it made (names start with ZZT).  The PC on the board is reset at the end.
-# Drives A: and B: are used on the way (the built-in boot floppy goes into A:)
-# and get back what they held; C: and D: are not changed.  The settings
+# Drives A: and B: and the CD-ROM drive are used on the way (the built-in boot
+# floppy goes into A:) and get back what they held; C: and D: are not changed.  The settings
 # (picture size, volume ...) are changed too and get back what they were.
 B=${1:-http://espc386.local}
 cd "$(dirname "$0")/.." || exit 2
@@ -53,12 +53,12 @@ wait_job() {
 	return 1
 }
 # everything this test makes, and an upload in parts left half-way
-ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG floppy/ZZTM.IMG"
+ZZT="floppy/ZZT.IMG floppy/ZZTCUT.IMG floppy/ZZTP.IMG hdd/ZZTE.IMG hdd/ZZTF.IMG hdd/ZZTG.IMG floppy/ZZTM.IMG cdrom/ZZT.ISO cdrom/ZZTR.ISO"
 sweep() {
 	curl -s -m 20 -o /dev/null -X DELETE "$B/api/upload"
 	for id in $ZZT; do curl -s -m 20 -o /dev/null -X DELETE "$B/api/images/$id"; done
 	# its folders, with the images in them
-	for id in floppy/ZZTDIR floppy/ZZTDIR2 hdd/ZZTDIR hdd/ZZTDIR2; do
+	for id in floppy/ZZTDIR floppy/ZZTDIR2 hdd/ZZTDIR hdd/ZZTDIR2 cdrom/ZZTDIR; do
 		curl -s -m 20 -o /dev/null -X DELETE "$B/api/folders/$id?recursive=1"
 	done
 }
@@ -67,7 +67,7 @@ skipped=
 curl -s -m 10 -o /dev/null "$B/api/state" || { echo "no answer from $B"; exit 2; }
 # what is in A: and B: now, to put back at the end
 drive_image() { curl -s -m 10 "$B/api/state" | grep -o "\"$1\":{\"image\":[^,]*" | sed 's/.*"image"://'; }
-was_a=$(drive_image a); was_b=$(drive_image b)
+was_a=$(drive_image a); was_b=$(drive_image b); was_e=$(drive_image e)
 # the settings as they are now, as a body for POST /api/settings
 settings_now() { curl -s -m 10 "$B/api/settings" | tr '{' '\n' | sed -En 's/^"key":"([a-z_]*)".*"type":"[a-z]*","value":("[^"]*"|[0-9]*),.*/"\1":\2/p' | paste -sd, -; }
 was_settings="{$(settings_now)}"
@@ -81,6 +81,7 @@ restore() {
 	# cannot be deleted and stays: the next run sweeps it)
 	# (the drives first: an image of the test that is in one cannot be swept)
 	[ -n "$was_b" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_b}" "$B/api/drive/b"
+	[ -n "$was_e" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_e}" "$B/api/drive/e"
 	[ -n "$was_a" ] && curl -s -m 20 -o /dev/null -X PUT -d "{\"image\":$was_a}" "$B/api/drive/a"
 	if [ "$was_settings" != "{}" ]; then
 		[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -d "$was_settings" "$B/api/settings")" = 200 ] ||
@@ -95,6 +96,7 @@ sweep       # what an earlier run that was stopped left behind
 t 200 PUT /api/drive/b -d '{"image":null}'
 t 200 PUT /api/drive/a -d '{"image":"builtin/FREEDOS.IMG"}'
 t 200 GET /api/state; has '"drives"'; has '"net"'
+has '"a":{[^}]*"kind":"floppy"'; has '"c":{[^}]*"kind":"hd"'; has '"e":{[^}]*"kind":"cd"'
 sd=0; grep -q '"present":true' "$tmp/body" && sd=1
 cp "$tmp/body" "$tmp/state"
 t 200 GET /; t 200 GET /app.js; t 200 GET /app.css
@@ -418,8 +420,51 @@ else
 	dd if=storage_root/fat16bs.bin bs=1 skip=62 count=450 2> /dev/null > "$tmp/bs.ref"
 	cmp -s "$tmp/bs.img" "$tmp/bs.ref" || bad "the bootable image's boot sector is not FreeDOS's"
 	[ "$(mtype -i "$tmp/body@@32256" ::FDAUTO.BAT 2> /dev/null | head -1 | tr -d '\r')" = "@echo off" ] || bad "FDAUTO.BAT on the bootable image"
+	# the CD-ROM driver and its redirector came along
+	mtype -i "$tmp/body@@32256" ::FDAUTO.BAT 2> /dev/null | grep -q 'SHSUCDX.COM /D:?ESPCD001' || bad "no SHSUCDX in FDAUTO.BAT on the bootable image"
+	mtype -i "$tmp/body@@32256" ::FDCONFIG.SYS 2> /dev/null | grep -q 'UDVD2.SYS /D:ESPCD001' || bad "no UDVD2 in FDCONFIG.SYS on the bootable image"
+	mdir -i "$tmp/body@@32256" ::FREEDOS/BIN/UDVD2.SYS ::FREEDOS/BIN/SHSUCDX.COM > /dev/null 2>&1 || bad "UDVD2.SYS or SHSUCDX.COM is not on the bootable image"
 	t 200 DELETE /api/images/hdd/ZZTE.IMG
 	t 200 DELETE /api/images/hdd/ZZTF.IMG
+
+	# CD images: *.ISO under cdrom, whole 2048-byte sectors, in and out of the
+	# CD-ROM drive while the PC runs, no looking inside
+	t 200 PUT /api/drive/e -d '{"image":null}'
+	dd if=/dev/urandom of="$tmp/cd.iso" bs=2048 count=40 2> /dev/null
+	t 400 PUT /api/images/cdrom/ZZT.IMG --data-binary @"$tmp/cd.iso"
+	t 400 PUT /api/images/hdd/ZZT.ISO --data-binary @"$tmp/cd.iso"
+	t 400 PUT /api/images/cdrom/ZZT.ISO --data-binary @storage_root/fat16bs.bin; has 'CD image'
+	t 400 PUT /api/images/cdrom/ZZT.ISO -H 'Content-Length: 83000' --data-binary @"$tmp/cd.iso"
+	t 200 PUT /api/images/cdrom/ZZT.ISO --data-binary @"$tmp/cd.iso"
+	t 409 PUT /api/images/cdrom/ZZT.ISO --data-binary @"$tmp/cd.iso"; has '"code":"exists"'
+	t 200 GET /api/state; has '"id":"cdrom/ZZT.ISO","name":"ZZT.ISO","folder":"cdrom","dir":"cdrom","kind":"cd","size":81920'
+	t 200 GET /api/images/cdrom/ZZT.ISO
+	cmp -s "$tmp/body" "$tmp/cd.iso" || bad "the CD image downloaded differs from the one uploaded"
+	t 400 GET '/api/fs/cdrom/ZZT.ISO?path=/'; has 'cannot be looked into'
+	t 400 PUT '/api/file/cdrom/ZZT.ISO?path=/A.TXT' -d abc
+	t 400 PUT /api/drive/b -d '{"image":"cdrom/ZZT.ISO"}'
+	t 400 PUT /api/drive/d -d '{"image":"cdrom/ZZT.ISO"}'
+	t 400 PUT /api/drive/e -d '{"image":"builtin/FREEDOS.IMG"}'
+	t 404 PUT /api/drive/e -d '{"image":"cdrom/ZZTNONE.ISO"}'
+	t 200 PUT /api/drive/e -d '{"image":"cdrom/ZZT.ISO"}'
+	t 200 GET /api/state; has '"e":{"image":"cdrom/ZZT.ISO"'; has '"id":"cdrom/ZZT.ISO"[^}]*"in_use":"e"'
+	t 409 DELETE /api/images/cdrom/ZZT.ISO
+	t 409 GET /api/images/cdrom/ZZT.ISO
+	t 409 POST /api/move -d '{"from":"cdrom/ZZT.ISO","to":"cdrom/ZZTR.ISO"}'
+	t 400 GET '/api/fs/cdrom/ZZT.ISO?path=/'
+	t 200 PUT /api/drive/e -d '{"image":null}'
+	t 200 GET /api/state; has '"e":{"image":null'
+	t 200 POST /api/folders -d '{"path":"cdrom/ZZTDIR"}'
+	t 400 POST /api/move -d '{"from":"cdrom/ZZT.ISO","to":"hdd/ZZT.ISO"}'
+	t 400 POST /api/move -d '{"from":"cdrom/ZZT.ISO","to":"cdrom/ZZT.IMG"}'
+	t 400 POST /api/move -d '{"from":"cdrom/ZZTDIR","to":"hdd/ZZTDIR"}'
+	t 200 POST /api/move -d '{"from":"cdrom/ZZT.ISO","to":"cdrom/ZZTDIR/ZZTR.ISO"}'
+	t 200 PUT /api/drive/e -d '{"image":"cdrom/ZZTDIR/ZZTR.ISO"}'
+	t 409 DELETE '/api/folders/cdrom/ZZTDIR?recursive=1'
+	t 200 PUT /api/drive/e -d '{"image":null}'
+	t 400 POST /api/images -d '{"name":"ZZTE.IMG","size_mb":32,"kind":"empty","folder":"cdrom/ZZTDIR"}'
+	t 200 DELETE '/api/folders/cdrom/ZZTDIR?recursive=1'
+	t 404 GET /api/images/cdrom/ZZTDIR/ZZTR.ISO
 
 	# Images of 4 GB and more: FAT32 inside, and only on an exFAT card.
 	t 200 GET /api/state; has '"hd_sizes_mb":\[32,'

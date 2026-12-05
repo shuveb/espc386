@@ -2,7 +2,7 @@
 
 Goal: run the tiny386 x86 PC emulator on an Olimex ESP32-P4-PC (ESP32-P4 rev v1.3,
 32 MB PSRAM, 16 MB flash, HDMI via LT8912B, no WiFi), booting DOS from on-board flash,
-with a disk manager (on-screen menu and web page) for floppy and hard disk images, and
+with a disk manager (on-screen menu and web page) for floppy, hard disk and CD-ROM images, and
 settings (picture size on HDMI, volume) changed from the same two places.
 
 ## Layout
@@ -66,10 +66,15 @@ Upstream files the port edits (re-check these after a pull):
 - `esp/main/CMakeLists.txt` — extra source files, the `USE_FAST` option, `-O3` for the
   HDMI driver, `www/*.gz` embedded.
 - `esp/main/idf_component.yml` — `espressif/mdns`.
-- `ide.c`, `ide.h` — `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
+- `ide.c`, `ide.h` — the CD-ROM drive (see "CD-ROM"): `ide_attach_cd()` without a
+  file makes an empty drive, `ide_change_cd()` returns a result and takes NULL
+  (eject), TEST UNIT READY and the READs answer "no medium" for an empty drive,
+  `ua_reported` (a unit attention fails one command, not all until REQUEST SENSE),
+  `nb_sectors` set for a CD. `ide_change_hd()` and `spare[]`: attach, swap or detach a hard
   disk image while running; the block of `#define`s after the includes that sends its
   `fopen`/`fseeko`/`fread`/... to `esp/main/imgio.c` (image files past 2 GB).
-- `pc.c`, `pc.h` — `pc_change_hd()`, `pc->fill_cmos`; `PC_STEP_COUNT` can come from the
+- `pc.c`, `pc.h` — `pc_change_hd()`, `pc_change_cd()`, a CD drive with no file is
+  attached empty (`cdc =`), `pc->fill_cmos`; `PC_STEP_COUNT` can come from the
   board header (4096 here); `cpui386_ram_dirty` set in `load_bios_and_reset()`.
 - `i386.c` — `I386_STORED()`/`I386_STORED_ANY()` after its stores and OUTs (nothing
   unless `fast/fast.c` defines them). `i8257.c` — `cpui386_ram_dirty` set when DMA
@@ -204,7 +209,7 @@ reads `tiny386.ini` from there (with a card, from the card if it has one, else f
   floppy: installer removed, `FDCONFIG.SYS`/`FDAUTO.BAT` from `dos/floppy/` (keep them
   CRLF), plus programs from the FreeDOS package repository (list in the script,
   checksums in `dos/floppy/packages.sha256`). It loads HIMEMX and CTMOUSE at boot; about
-  350 KB is free. To change the floppy, edit the script or `dos/floppy/`, then run
+  340 KB is free. It also loads the CD-ROM driver (UDVD2) and SHSUCDX: "CD-ROM". To change the floppy, edit the script or `dos/floppy/`, then run
   `build-floppy.sh`, `build-image.sh`, `flash.sh`. For one-off edits use mtools
   (`mcopy -i`).
 - `hd.img` (drive C:, 9.8 MiB, FAT12, about 258 KB free) is built by `dos/build-hd.sh`
@@ -229,13 +234,13 @@ reads `tiny386.ini` from there (with a card, from the card if it has one, else f
 ## Disk manager
 
 `USE_DISKMGR` in the board header. `esp/main/diskmgr.c` holds which image is in A: B: C:
-D:, the list of images and folders and the rules; three front ends go through it.
+D: and the CD-ROM drive, the list of images and folders and the rules; three front ends go through it.
 What the user sees is called **ESPC386** (page title, overlay title); the firmware,
 and `tiny386.ini` keep upstream's name; the default host name is `espc386`
 (`http://espc386.local`; mDNS names ignore case, so `ESPC386.local` is the same).
 
 - **Overlay** (`overlay.c`): Ctrl+Alt+F12 on the USB keyboard pauses the PC and opens a
-  text menu on HDMI (drives, image picker, create hard disk image, settings, reset, back to the
+  text menu on HDMI (drives A: to D: and the CD-ROM drive, image picker, create hard disk image, settings, reset, back to the
   ini's drives, the web address). Keyboard only. The picker walks the card's folders
   (Enter or Right on a `<DIR>` line, Backspace, Left or `..` to go up); it only
   chooses: folders are made, moved and deleted from the web page or the console. The PC's clock does not count the
@@ -249,7 +254,7 @@ and `tiny386.ini` keep upstream's name; the default host name is `espc386`
   selected at once), and reads, writes, renames and moves files inside images.
   The API is in `tiny386/esp/web/API.md`; keep it in step with `web.c` and the page.
 - **Serial console** (`dmconsole.c`, `DISKMGR_CONSOLE`), for tests without a keyboard:
-  `dm state`, `dm fd a|b <path>|-`, `dm hd c|d <path>|-`, `dm reset`, `dm defaults`,
+  `dm state`, `dm fd a|b <path>|-`, `dm hd c|d <path>|-`, `dm cd <path>|-`, `dm reset`, `dm defaults`,
   `dm create [FOLDER/]NAME.IMG <MB> empty|freedos` (the folder below `hdd`: `DOS/NEW.IMG`) (any size from 32 to 32768, not only the
   ones the menus offer), `dm mkdir <folder id>`, `dm rmdir <folder id>` (full ids: `hdd/DOS`; empty only),
   `dm move <from id> <to id>`, `dm format erase [exfat|fat32]` (an unreadable card
@@ -259,7 +264,9 @@ and `tiny386.ini` keep upstream's name; the default host name is `espc386`
 
 How it works, and what to keep in mind when changing it:
 
-- Images are `*.img` in `/sdcard/FLOPPY` and `/sdcard/HDD` (upper-case 8.3 names) plus
+- Images are `*.img` in `/sdcard/FLOPPY` and `/sdcard/HDD`, and `*.iso` in
+  `/sdcard/CDROM` (see "CD-ROM"; what is said below of `FLOPPY` and `HDD` holds for
+  it too) (upper-case 8.3 names) plus
   the ones in flash (`/spiflash`, shown as built-in, read-only from the manager; the
   guest can still write to them).
 - **Folders** under `FLOPPY` and `HDD`, up to 4 deep (`DM_MAX_DEPTH`), names 1 to 8
@@ -279,7 +286,7 @@ How it works, and what to keep in mind when changing it:
   (409) rather than emptied.
   A drive's stored choice is a path: it does not follow a move, so an image in a drive
   cannot be moved (detach first).
-- A floppy change is live (DOS sees it on the next access). A hard disk change resets
+- A floppy or CD change is live (DOS sees it on the next access). A hard disk change resets
   the PC: the BIOS reads disk geometry only at boot. The emulator task never yields,
   so other tasks hand it a request and it runs it between instructions
   (`diskmgr_pending`, `diskmgr_poll()`).
@@ -292,7 +299,7 @@ How it works, and what to keep in mind when changing it:
   image being read or written from the web cannot be put in a drive. Browsing mounts
   the image with FatFs (`imgfs.c`, two slots) and lets go 5 s after the last use.
   An image being created keeps its claim until the last file is in (`IMGFS_OWNED`).
-- Only `*.IMG` names are images: listed, uploaded, created, or named in a request.
+- Only `*.IMG` names are images (`*.ISO` under `cdrom`): listed, uploaded, created, or named in a request.
 - **`off_t` is 32 bits** (a `long` in this toolchain), so stdio and the POSIX calls
   stop at 2 GB in a file and `stat()` gives a wrapped size. **Image files therefore
   go through FatFs directly** (`imgio.c`: 64-bit offsets, FatFs's `FSIZE_t` with exFAT
@@ -370,7 +377,7 @@ How it works, and what to keep in mind when changing it:
   card is never formatted (409), so a FAT32 card that should become exFAT is
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
-- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (211
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (245
   checks with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
@@ -435,6 +442,60 @@ than 160 images, a list that is cut.
 
 **Also not checked:** DOS reading an image from the card that it did not boot from,
 and game pacing after the overlay closes.
+
+## CD-ROM
+
+The PC always has one ATAPI CD-ROM drive, the master of the second IDE channel
+(`DM_CDROM`, drive `e` in NVS and the API; where `hdc`/`cdc` of the ini is). It is
+tiny386's own emulation (`ide.c`), which the port made usable with no disc and with
+discs changed while running.
+
+- **Images are plain `.ISO` files** (2048-byte sectors) in `/sdcard/CDROM`, with
+  folders like `FLOPPY` and `HDD` (id `cdrom/GAMES/QUAKE.ISO`). No BIN/CUE, no audio
+  tracks, no CISO on the board (needs zlib). A size is a CD's when it is whole
+  2048-byte sectors, 17 at least (`diskmgr_cd_size()`); what is in the file is not
+  looked at. The image file limit is the card's (4 GB on FAT32), as for hard disks.
+  None are built in.
+- **The extension goes with the top folder**: `.ISO` under `cdrom`, `.IMG` under
+  `floppy` and `hdd` (`diskmgr_kind_name_ok()`); the other one is not listed, not
+  taken (400) and counts as a foreign file when a folder is deleted. Nothing moves
+  between the three tops.
+- **A disc change is live**, like a floppy: `pc_change_cd()` swaps the file, the
+  drive reports "medium changed" once and the guest reads the new disc. No reset.
+  Ejecting leaves the drive there, not ready.
+- **The drive has no letter of its own.** DOS gives it the first free one (D: with
+  one hard disk partition), so the overlay says `CD:` and the page "CD-ROM"; `e` is
+  only its key.
+- **FreeDOS**: `UDVD2.SYS /D:ESPCD001` in `FDCONFIG.SYS` and `SHSUCDX.COM
+  /D:?ESPCD001 /~+ /Q+` in `FDAUTO.BAT` (both on the floppy, packages `drivers/udvd2`
+  and `base/shsucdx`). A bootable hard disk made on the board gets the same: the
+  floppy's files are copied, and `dmsys.c`'s own `FDAUTO.BAT` has the SHSUCDX line.
+  UDVD2 prints "BAD Controller at I-O address 0000h" at boot: the emulated PIIX3 has
+  no bus-master DMA; it then uses PIO, which works.
+- **UDVD2 never sends REQUEST SENSE**: it reads the sense key from the error
+  register. Upstream (like old QEMU) failed every command with "unit attention"
+  until a REQUEST SENSE came, so after a disc change DOS said "drive not ready" for
+  ever. Now the attention fails one command (`ua_reported` in `ide.c`).
+- The ini's `cdc = /path.iso` is the disc the drive starts with ("Back to the
+  drives in tiny386.ini" returns to it); `hdc = ...` (a third hard disk) takes the
+  drive's place and the manager shows it as fixed. `cda`/`cdb` still make C: or D:
+  a fixed CD drive, as upstream.
+- A CD image cannot be looked into from the web (`DM_ERR_NOFS`, 400): `imgfs.c` is
+  FAT only.
+- Console: `dm cd <path>|-`.
+
+Checked on the board (2026-12-05, 16 GB exFAT card): FreeDOS from the floppy and
+from a bootable 32 MB image made on the board finds the drive (`D: ESPCD001`); an
+ISO uploaded from the API, put in while DOS runs, listed and a 1 MB file copied off
+a second disc byte for byte (MD5); eject gives "drive not ready"; the disc is kept
+over a reset; the overlay's `CD:` line and picker; `webapi-test.sh` 245 of 245; the
+page's tests against the mock (516 checks); the `jc4880p443` build.
+**Not checked:** the page in a browser against the board (only the mock, and the API
+by script), an ISO of real size (hundreds of MB: upload in parts, read speed), one
+over 4 GB, booting from a CD (SeaBIOS lists the drive; the boot order tried floppy
+then hard disk), other guests (Windows 9x/NT) and their media-change handling, MSCDEX
+or other DOS drivers, `cdc`/`hdc` in the ini, a card without a `CDROM` folder that
+is write-protected.
 
 ## Settings
 

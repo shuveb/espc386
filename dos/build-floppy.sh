@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build storage_root/freedos.img: the FreeDOS 1.4 boot floppy, minus the
 # installer, plus our FDCONFIG.SYS/FDAUTO.BAT and a few extra programs from the
-# FreeDOS 1.4 package repository.  Needs mtools, curl and unzip.
+# FreeDOS 1.4 package repository (the CD-ROM driver UDVD2 and SHSUCDX among them).  Needs mtools, curl and unzip.
 # The archives are kept in downloads/ and checked against floppy/packages.sha256.
 set -e
 cd "$(dirname "$0")"
@@ -26,6 +26,8 @@ base/label:BIN/LABEL.EXE
 base/chkdsk:BIN/CHKDSK.EXE
 util/pg:BIN/PG.EXE
 archiver/unzip:BIN/UNZIP.EXE
+drivers/udvd2:BIN/UDVD2.SYS
+base/shsucdx:BIN/shsucdx.com
 apps/doszip:BIN/DZ.EXE,BIN/dz.dos
 games/flpybird:GAMES/FLPYBIRD/FLPYBIRD.COM
 "
