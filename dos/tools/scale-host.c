@@ -208,20 +208,20 @@ int main(void)
 		      p[4], p[5], p[2], p[3]);
 	}
 
-	/* beside the drive panel (120 columns kept on the left): a picture
+	/* beside the drive panel (88 columns kept on the left): a picture
 	   that leaves them free anyway stays where it was, a wider one is as
-	   big as fits in the other 1160, in their middle */
+	   big as fits in the other 1192, in their middle */
 	static const int beside[][7] = {
-		{ HDMI_VIEW_SQUARE, 720, 400, 120, 38, 1160, 644 }, { HDMI_VIEW_SQUARE, 640, 400, 124, 0, 1152, 720 },
-		{ HDMI_VIEW_SQUARE, 640, 350, 120, 43, 1160, 634 }, { HDMI_VIEW_SQUARE, 640, 480, 160, 0, 960, 720 },
+		{ HDMI_VIEW_SQUARE, 720, 400, 88, 29, 1192, 662 }, { HDMI_VIEW_SQUARE, 640, 400, 108, 0, 1152, 720 },
+		{ HDMI_VIEW_SQUARE, 640, 350, 88, 34, 1192, 651 }, { HDMI_VIEW_SQUARE, 640, 480, 160, 0, 960, 720 },
 		{ HDMI_VIEW_43, 720, 400, 160, 0, 960, 720 }, { HDMI_VIEW_43, 320, 200, 160, 0, 960, 720 },
 		/* (just enough left free: stays in the middle) */
-		{ HDMI_VIEW_SQUARE, 520, 360, 120, 0, 1040, 720 },
+		{ HDMI_VIEW_SQUARE, 460, 300, 88, 0, 1104, 720 },
 	};
 	for (unsigned i = 0; i < sizeof(beside) / sizeof(beside[0]); i++) {
 		const int *p = beside[i];
 		int dx, dy, dw, dh;
-		hdmi_scale_fit_beside(p[0], p[1], p[2], FR_W, FR_H, 120, &dx, &dy, &dw, &dh);
+		hdmi_scale_fit_beside(p[0], p[1], p[2], FR_W, FR_H, 88, &dx, &dy, &dw, &dh);
 		CHECK(dx == p[3] && dy == p[4] && dw == p[5] && dh == p[6],
 		      "%dx%d view %d beside the panel is %dx%d at %d,%d, not %dx%d at %d,%d", p[1], p[2], p[0],
 		      dw, dh, dx, dy, p[5], p[6], p[3], p[4]);
@@ -239,8 +239,8 @@ int main(void)
 			for (int sw = 160; sw <= FB_W; sw++) {
 				for (int sh = 100; sh <= FB_H; sh++) {
 					int dx, dy, dw, dh;
-					hdmi_scale_fit_beside(view, sw, sh, FR_W, FR_H, 120, &dx, &dy, &dw, &dh);
-					if (dx < 120 || dy < 0 || dx + dw > FR_W || dy + dh > FR_H ||
+					hdmi_scale_fit_beside(view, sw, sh, FR_W, FR_H, 88, &dx, &dy, &dw, &dh);
+					if (dx < 88 || dy < 0 || dx + dw > FR_W || dy + dh > FR_H ||
 					    (dx & 3) || (dw & 3) || dw < sw || dh < sh ||
 					    (int64_t) dw * sh - (int64_t) sw * dh > (view == HDMI_VIEW_SQUARE ? (int64_t) sw : INT32_MAX) ||
 					    hdmi_scale_setup(&s, 0, 0, sw, sh, dx, dy, dw, dh, 1) != 0) {

@@ -20,5 +20,5 @@ then
 	echo "panel-test: this cc has no address sanitizer: writes outside the frame are NOT checked"
 	san=
 fi
-cc -Wall -Wextra -Werror -O2 -g $san -I"$src" -o "$tmp/panel" "$here/panel-host.c" "$src/drivepanel.c" "$src/../../vgafont.c"
+cc -Wall -Wextra -Werror -O2 -g $san -I"$src" -o "$tmp/panel" "$here/panel-host.c" "$src/drivepanel.c"
 "$tmp/panel" "$@"

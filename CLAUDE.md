@@ -380,9 +380,8 @@ How it works, and what to keep in mind when changing it:
   card is never formatted (409), so a FAT32 card that should become exFAT is
   formatted on a computer; the API wants `{"confirm": "erase"}` in the body, and
   takes `"fs": "exfat"` (the default) or `"fat32"`. The card's type is `diskmgr_sd_fs()`, `sd.fs`.
-- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (261
-  checks at the last run; the drive panel's four came after it, 265 if the count holds,
-  with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
+- `dos/tools/webapi-test.sh [http://address]` runs the API against the board (266
+  checks with an exFAT card with 4.4 GB free, folders, moves and renames among them, and the settings, changed and put back: it also uploads, whole and in parts,
   creates, a bootable 4 GB FAT32 image among them, writes, breaks uploads on purpose
   and deletes; fewer without a card or on FAT32). It never formats: with a readable
   card the only format request with `erase` in it names a file system that is
@@ -550,7 +549,7 @@ Rules, and what to keep in mind:
   the buffer to 960x720, the shape a PC monitor gives every mode. `square` scales it as
   far as it goes with the shape of the picture as vga.c draws it (640x400 to 1152x720,
   720x400 text to 1280x711, 640x350 to 1280x700: the width stops those two; with the
-  drive panel on they are 1160x644 and 1160x634, see "Drive panel"). vga.c
+  drive panel on they are 1192x662 and 1192x651, see "Drive panel"). vga.c
   draws 320x200 and 640x200 modes as 640x400, so `square` gives a 640x200 mode
   pixels twice as high as wide. Do not add a size that fills the frame by changing
   the shape.
@@ -608,22 +607,29 @@ memory for the scaler.
 
 ## Drive panel
 
-The black bar left of the PC's picture on HDMI shows the drives (the `panel` setting,
-on by default; off gives the plain black bar): an "ESPC386" mark, then for A:, B:, C:,
-D: and the CD drive a small drawing (floppy, hard disk, CD), the letter ("CD" for the
-CD drive), a green light for reads and a red one for writes (the CD drive: read only),
-and the name of the image in the drive. Floppy and
-CD drives are always shown (an outline and "empty" with nothing in them), a hard disk
-only when it has an image. A drive the ini fixed is drawn as what it is
+The top left corner of the HDMI frame, in the black bar left of the PC's picture, shows
+the drives (the `panel` setting, on by default; off gives the plain black bar): an
+"ESPC386" mark, then for A:, B:, C:, D: and the CD drive a small drawing (floppy, hard
+disk, CD), the letter ("CD" for the CD drive), a green light for reads and a pink one
+for writes (the CD drive: read only), and the name of the image in the drive. Floppy
+and CD drives are always shown (an outline and "empty" with nothing in them), a hard
+disk only when it has an image. A drive the ini fixed is drawn as what it is
 (`diskmgr_drive_media()`: a CD as C: with `cda`, a hard disk labelled "HD" in the CD
 drive's place with `hdc`); a fourth IDE drive (`hdd`) is not the disk manager's and is
-not shown. **It is dark on purpose** (dim colours on the bar's black, the lights
-the brightest thing): do not make it brighter, it must not pull the eye from the picture.
+not shown.
+
+**How it has to look** (the user's words, 2026-12-05, after seeing a first version
+that was twice the size, in the VGA font, grey, and in the middle of the bar's
+height): small; thin small letters; in the top left corner, not centred; a dark
+background but bright on it, "something like the Monokai theme", not dull. So: 88
+columns wide, 40 lines a drive, a 5x7 font of its own, Monokai's colours on black,
+round shapes and slanted lines with soft edges (`capsule()`: the user asked for
+anti-aliasing).
 
 - `drivepanel.c` draws (no IDF in it: `dos/tools/panel-test.sh` builds it on the Mac,
   checks that it writes only its strip, that drawing what changed gives the same frame
   as drawing all, and with a file name writes a PPM to look at). It draws straight
-  into the RGB888 frame, only what differs from what is there: a light is 6 lines.
+  into the RGB888 frame, only what differs from what is there: a light is 3 lines.
 - `lcd_hdmi_lt8912b.c` feeds it (`lcd_panel_poll()`): the images from the disk manager
   twice a second, the lights from counters that `ide.c` and `misc.c` bump at every
   read and write of an image (`DISK_ACTIVITY_HOOK` in the board header,
@@ -634,31 +640,35 @@ the brightest thing): do not make it brighter, it must not pull the eye from the
   a key (`getkey()`: or a light would stay on, the PC being paused). Its flushes are 16
   lines at a time ("Blue flashes"). A cleared frame (`hdmi_clear()`) must be followed
   by `dpanel_forget()`.
-- The strip is 120 columns (`DPANEL_W`) in the middle of the bar: the bar is 240 wide
-  in `1x`, 160 in `4:3`. **In `square` a picture that would leave under 120 is fitted
-  into the 1160 columns right of the strip** (`hdmi_scale_fit_beside()`): 640x400 is
-  still 1152x720, 60 columns right of the middle; 720x400 text is 1160x644 and 640x350
-  1160x634. With the panel off they are as before. The shape is kept either way.
+- The strip is the frame's first 88 columns (`DPANEL_W`); the bar is 240 wide in `1x`
+  and 160 in `4:3`. **In `square` a picture that would leave under 88 is fitted into
+  the 1192 columns right of the strip** (`hdmi_scale_fit_beside()`): 640x400 is still
+  1152x720, 44 columns right of the middle; 720x400 text is 1192x662 and 640x350
+  1192x651. With the panel off they are as before. The shape is kept either way.
 - The settings page of the overlay has no spare row now (the static assert in
   `overlay.c` fails with a sixth setting): give up one of its blank rows, or raise
   `ROWS`, which makes the window higher than the 512x352 the `lcd_view_hold()` rule in
   "Settings" is written for.
-- What cannot be shown is logged once, not drawn: a bar under 120 columns, more drives
+- What cannot be shown is logged once, not drawn: a bar under 88 columns, more drives
   than fit (`dpanel_update()` returns -1), disk activity of a unit that is none.
 
-Checked on the board (2026-12-05, after a full flash, `1x` view, text mode, while
-another job booted Windows 95's setup from a CD image): the panel at the left with the
-mark, A: `freedos.img`, B: empty (outline), C: `hd.img`, CD empty and then
-`W95_OSR2.ISO` within a moment of the disc going in; the CD's read light caught lit in
-one of six HDMI snapshots during the boot; `settings:` logs "drive panel on"; `dm set`
-lists `panel`; no late HDMI frame in four `sysmon` reports with the panel on (the two
-at 2.8 s after reset are the ones seen on most starts before).
-**Not checked** (the board was in use): the panel in `4:3` and `square`, and in
-graphics; a floppy's and a hard disk's lights, a write light; a floppy changed from
-the overlay and from the web; a light going out while the overlay is open; the panel
-turned off and on (overlay, page, `dm set panel off`); `cda`/`hdc` in the ini; late
-HDMI frames with the lights busy for long; Doom's score (`doombench.sh`) against the
-last one; `webapi-test.sh` with its new checks.
+Checked on the board (2026-12-05, the first, bigger version; exFAT card, C: a 4 GB
+image, a CD image in the drive): the panel in `1x`, `4:3` and `square` in text mode,
+`square` with the panel off (text 1280x711 again) and on; the image names, a CD put in
+showing within a moment; the lights, in HDMI snapshots and by the user's eye: C: read
+during `dir c: /s`, A: write and read during a copy to the floppy, the CD's read while
+booting from it; the overlay's menu over a `square` view with the panel beside it;
+`dm set panel off|on`; `webapi-test.sh` 265 of 266 (the one: `freedos.img` differs,
+because the test before it had written to the flash floppy). Late HDMI frames: none in
+`dir c: /s` and in idle with the panel on.
+**Writes to the flash floppy make HDMI frames late**, 20 to 30 of them for one copied
+file, gaps up to 78 ms (what "Blue flashes" expected of flash writes, now measured):
+the same with the panel off (27 and 6 for a copy and a delete, against 23 and 9 on),
+so it is not the panel.
+**Not checked:** graphics modes with the panel; a floppy changed from the overlay and
+from the web while watching the panel; a light going out while the overlay is open;
+the panel turned off and on from the overlay and the page; `cda`/`hdc` in the ini;
+Doom's score (`doombench.sh`) against the last one.
 
 ## Internal RAM
 

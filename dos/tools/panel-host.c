@@ -26,8 +26,6 @@
 #include <string.h>
 #include "drivepanel.h"
 
-extern const uint8_t vgafont16[256 * 16];
-
 #define FR_W 1280
 #define FR_H 720
 
@@ -131,7 +129,7 @@ int main(int argc, char **argv)
 	   the strip stays */
 	memset(frame, 0x55, bytes);
 	memcpy(before, frame, bytes);
-	dpanel_init(&p, frame, FR_W, FR_H, vgafont16);
+	dpanel_init(&p, frame, FR_W, FR_H);
 	sample(&st);
 	flush_reset();
 	CHECK(dpanel_update(&p, 60, &st, flush) == 1 && flush_calls == 1, "the first drawing: %d flushes", flush_calls);
@@ -153,7 +151,7 @@ int main(int argc, char **argv)
 	dpanel_update(&p, 60, &st, flush);
 	sample(&st);
 	memset(fresh, 0x55, bytes);
-	dpanel_init(&q, fresh, FR_W, FR_H, vgafont16);
+	dpanel_init(&q, fresh, FR_W, FR_H);
 	dpanel_update(&q, 60, &st, flush);
 	CHECK(memcmp(frame, fresh, bytes) == 0, "a light on and off again leaves another picture");
 	/* the write light: its own few lines too, right of the read light,
@@ -189,7 +187,7 @@ int main(int argc, char **argv)
 		}
 		CHECK(rd_x1 >= rd_x0 && wr_x1 >= wr_x0, "a light that does not change the frame");
 		CHECK(rd_x1 < wr_x0, "the write light (columns %d..%d) is not right of the read light (%d..%d)", wr_x0, wr_x1, rd_x0, rd_x1);
-		CHECK(green >= 20 && red >= 20, "the read light is not green (%d pixels) or the write light not red (%d)", green, red);
+		CHECK(green >= 16 && red >= 16, "the read light is not green (%d pixels) or the write light not red (%d)", green, red);
 		st.d[2].wr = 0;
 		dpanel_update(&p, 60, &st, flush);
 	}
@@ -208,23 +206,23 @@ int main(int argc, char **argv)
 		compare(frame, before, 60, "image changed");
 		int card_y = flush_y;
 		memset(fresh, 0x55, bytes);
-		dpanel_init(&q, fresh, FR_W, FR_H, vgafont16);
+		dpanel_init(&q, fresh, FR_W, FR_H);
 		dpanel_update(&q, 60, &st, flush);
 		CHECK(memcmp(frame, fresh, bytes) == 0, "a shorter name leaves something of the longer one");
 		/* the drawings: empty is not full, and each kind is its own
-		   (the first 48 lines of the card: not only the name differs) */
+		   (the first 20 lines of the card: not only the name differs) */
 		uint8_t *top[4];
 		for (int k = 0; k < 4; k++) {
 			drive(&st.d[0], k == 3 ? DPANEL_FLOPPY : k, "A:", k == 3 ? NULL : "/x/SAME.IMG");
 			dpanel_update(&p, 60, &st, flush);
-			top[k] = malloc((size_t) 48 * FR_W * 3);
+			top[k] = malloc((size_t) 20 * FR_W * 3);
 			if (!top[k])
 				return 2;
-			memcpy(top[k], frame + (size_t) card_y * FR_W * 3, (size_t) 48 * FR_W * 3);
+			memcpy(top[k], frame + (size_t) card_y * FR_W * 3, (size_t) 20 * FR_W * 3);
 		}
 		for (int a = 0; a < 4; a++)
 			for (int b = a + 1; b < 4; b++)
-				CHECK(memcmp(top[a], top[b], (size_t) 48 * FR_W * 3) != 0, "drawings %d and %d are the same", a, b);
+				CHECK(memcmp(top[a], top[b], (size_t) 20 * FR_W * 3) != 0, "drawings %d and %d are the same", a, b);
 		for (int k = 0; k < 4; k++)
 			free(top[k]);
 		sample(&st);
@@ -236,18 +234,18 @@ int main(int argc, char **argv)
 		dpanel_state_t none;
 		memset(&none, 0, sizeof(none));
 		memset(fresh, 0, bytes);
-		dpanel_init(&q, fresh, FR_W, FR_H, vgafont16);
+		dpanel_init(&q, fresh, FR_W, FR_H);
 		flush_reset();
-		CHECK(dpanel_update(&q, 60, &none, flush) == 1 && flush_h > 0 && flush_h < 100, "no drives: %d flushes, %d lines", flush_calls, flush_h);
+		CHECK(dpanel_update(&q, 60, &none, flush) == 1 && flush_h > 0 && flush_h < 40, "no drives: %d flushes, %d lines", flush_calls, flush_h);
 		int lit = 0;
 		for (size_t i = 0; i < bytes; i++)
 			lit += fresh[i] != 0;
-		CHECK(lit > 300, "no drives: the mark is not drawn (%d bytes)", lit);
+		CHECK(lit > 150, "no drives: the mark is not drawn (%d bytes)", lit);
 	}
 
 	/* the first drawing leaves nothing of what was in its place */
 	memset(fresh, 0x55, bytes);
-	dpanel_init(&q, fresh, FR_W, FR_H, vgafont16);
+	dpanel_init(&q, fresh, FR_W, FR_H);
 	dpanel_update(&q, 60, &st, flush);
 	dpanel_extent(&q, st.n, &y, &h);
 	for (int l = y; l < y + h; l++)
@@ -266,7 +264,7 @@ int main(int argc, char **argv)
 
 	/* random changes on a black frame: always the same as drawn new */
 	memset(frame, 0, bytes);
-	dpanel_init(&p, frame, FR_W, FR_H, vgafont16);
+	dpanel_init(&p, frame, FR_W, FR_H);
 	int x = 60, shown = 0;
 	for (int i = 0; i < 3000 && !fails; i++) {
 		int kind = (int) (rnd() % 16);
@@ -298,18 +296,29 @@ int main(int argc, char **argv)
 		}
 		memset(fresh, 0, bytes);
 		if (shown) {
-			dpanel_init(&q, fresh, FR_W, FR_H, vgafont16);
+			dpanel_init(&q, fresh, FR_W, FR_H);
 			dpanel_update(&q, x, &st, flush);
 		}
 		CHECK(memcmp(frame, fresh, bytes) == 0, "step %d (kind %d, %d drives at %d): not the frame a new drawing gives",
 		      i, kind, st.n, x);
 	}
 
+	/* a frame too low for the drives: refused */
+	{
+		dpanel_t low;
+		sample(&st);
+		memset(frame, 0, bytes);
+		dpanel_init(&low, frame, FR_W, 100);
+		CHECK(dpanel_update(&low, 0, &st, flush) == -1, "five drives in a frame of 100 lines were not refused");
+		st.n = 1;
+		CHECK(dpanel_update(&low, 0, &st, flush) == 1, "one drive in a frame of 100 lines was refused");
+	}
+
 	/* a strip that is not all in the frame, or more drives than there
 	   are: not drawn, and what was there goes */
 	sample(&st);
 	memset(frame, 0, bytes);
-	dpanel_init(&p, frame, FR_W, FR_H, vgafont16);
+	dpanel_init(&p, frame, FR_W, FR_H);
 	memset(fresh, 0, bytes);
 	CHECK(dpanel_update(&p, FR_W - DPANEL_W + 4, &st, flush) == -1 && memcmp(frame, fresh, bytes) == 0,
 	      "a strip over the right edge was drawn, or not refused");
@@ -334,10 +343,10 @@ int main(int argc, char **argv)
 	CHECK(strcmp(name, "GAMES.IMG") == 0, "name %s", name);
 	dpanel_name("hd.img", name);
 	CHECK(strcmp(name, "hd.img") == 0, "name %s", name);
-	dpanel_name("/x/12345678901234", name);
-	CHECK(strcmp(name, "12345678901234") == 0, "name %s", name);
-	dpanel_name("/x/123456789012345", name);
-	CHECK(strcmp(name, "1234567890123\xaf") == 0, "name %s", name);
+	dpanel_name("/x/123456789012", name);
+	CHECK(strcmp(name, "123456789012") == 0, "name %s", name);
+	dpanel_name("/x/1234567890123", name);
+	CHECK(strcmp(name, "12345678901\x7f") == 0, "name %s", name);
 	dpanel_name("/x/", name);
 	CHECK(strcmp(name, "?") == 0, "name %s", name);
 	dpanel_name("", name);
@@ -354,14 +363,15 @@ int main(int argc, char **argv)
 	CHECK(dpanel_led(&l, 7, 0xfffffff0u) && dpanel_led(&l, 7, 5) && !dpanel_led(&l, 7, DPANEL_LED_MS), "a light over the clock's wrap");
 
 	if (argc > 1) {
-		/* a picture: the panel as it is in the 1x view, lights on */
+		/* a picture: the panel as it is in the 1x view (the frame's top
+		   left corner), lights on */
 		memset(frame, 0, bytes);
-		dpanel_init(&p, frame, FR_W, FR_H, vgafont16);
+		dpanel_init(&p, frame, FR_W, FR_H);
 		sample(&st);
 		st.d[0].rd = 1;
 		st.d[2].wr = 1;
 		st.d[4].rd = 1;
-		dpanel_update(&p, 60, &st, flush);
+		dpanel_update(&p, 0, &st, flush);
 		/* where the PC's picture would be */
 		for (int yy = 60; yy < 660; yy++)
 			memset(frame + ((size_t) yy * FR_W + 240) * 3, 0x30, 800 * 3);

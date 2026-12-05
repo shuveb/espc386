@@ -124,7 +124,7 @@ if [ $# = 4 ]; then
 else
 	bad "no picture size in $(head -c 300 "$tmp/body")"
 fi
-# the drive panel on: the picture leaves it 120 columns, so the width stops at 1160
+# the drive panel on: the picture leaves it 88 columns, so the width stops at 1192
 t 200 POST /api/settings -d '{"panel":"on"}'; has '"key":"panel"[^}]*"value":"on"'
 sleep 1
 t 200 GET /api/settings
@@ -132,10 +132,10 @@ set -- $(sed -n 's/.*"picture":"\([0-9]*\)x\([0-9]*\) shown \([0-9]*\)x\([0-9]*\
 if [ $# = 4 ]; then
 	[ $(( $3 * $2 - $1 * $4 )) -ge $(( -4 * $2 )) ] && [ $(( $3 * $2 - $1 * $4 )) -le $(( $1 )) ] ||
 		bad "square pixels beside the drive panel: $1x$2 shown $3x$4 is another shape"
-	[ "$3" -le 1160 ] && { [ "$4" = 720 ] || [ "$3" -ge 1156 ]; } ||
-		bad "square pixels beside the drive panel: $3x$4 is not as big as fits in 1160x720"
+	[ "$3" -le 1192 ] && { [ "$4" = 720 ] || [ "$3" -ge 1188 ]; } ||
+		bad "square pixels beside the drive panel: $3x$4 is not as big as fits in 1192x720"
 	# (in DOS's text mode the panel shows in the size: 1280x711 without it)
-	[ "$1x$2" != 720x400 ] || [ "$3x$4" = 1160x644 ] || bad "720x400 text beside the drive panel is $3x$4, not 1160x644"
+	[ "$1x$2" != 720x400 ] || [ "$3x$4" = 1192x662 ] || bad "720x400 text beside the drive panel is $3x$4, not 1192x662"
 else
 	bad "no picture size in $(head -c 300 "$tmp/body")"
 fi
