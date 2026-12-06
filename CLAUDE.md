@@ -180,6 +180,20 @@ idf.py -DBOARD=olimexp4pc build          # first time only: `make prepare` in ti
   code. After a change there, run the lockstep builds on the Mac (`make
   tiny386_headless USE_FAST=pd CFLAGS_="... -DFAST_VERIFY"`, `USE_FAST=jit` with
   `-DJIT_VERIFY`; delete `*.o` and `fast/fast.o` between variants).
+- **No interrupt between `MOV SS`/`POP SS` and the next instruction** (`fast/fast_ops.h`):
+  in a pre-decoded block `steps` is checked only at the block's end and may be below 0 at an
+  instruction, so "run one more" must set `steps` to 1, not add 1. With `steps++` an interrupt
+  got in after SMARTDRV's `pop ss` and its frame went into SMARTDRV's code: Windows 95 Setup
+  hung or ran wild about every second run on `jit` (found 2026-12-06; 8 of 8 runs to "Setup
+  Options" pass with the fix). Anything else that must not be followed by an interrupt needs
+  the same care.
+- Test options for the CPU cores, all off (`esp/main/CMakeLists.txt`): `-DJIT_VERIFY=1` and
+  `-DFAST_VERIFY=1` (the lockstep checks, on the board: 7 and far more times slower),
+  `-DPD_CHECK_STALE=1` (a block trusted as unchanged is compared with its code),
+  `-DPD_TRACE=1` (a ring of the last 8192 blocks, interpreter instructions, interrupts and
+  exceptions; printed by `dm trace`, on a 16-bit OUT to port 0, and in short on an invalid
+  opcode or BOUND at a new place: read what ran before the first `X` line). The lockstep
+  checks cannot see a wrongly timed interrupt; the trace found the one above.
 - `esp/sdkconfig` is overwritten from `sdkconfig.<board>` on every configure. Change
   settings in `sdkconfig.olimexp4pc`, not in `sdkconfig` or via menuconfig alone.
 - The build directory must stay inside `tiny386/esp/` (the CMake check for `fmopl.inc`
