@@ -84,7 +84,11 @@ Upstream files the port edits (re-check these after a pull):
 - `misc.c`, `misc.h` — `emulink_floppy_drives()` (`fd_always`: the BIOS is told both
   floppy drives exist even when empty, it only asks at boot), `emulink_floppy_is_size()`,
   attach closes the file on a bad size and aborts a transfer in progress;
-  `DISK_ACTIVITY_HOOK` at the floppy read and write.
+  `DISK_ACTIVITY_HOOK` at the floppy read and write. `cmos_init()` also fills the
+  CMOS bytes 15h/16h (base memory, 640 KB) and 17h/18h (extended memory in KB):
+  upstream fills only 30h/31h, which SeaBIOS reads, and Windows 95 Setup stopped in
+  "Analyzing Your Computer" with "Your computer has 0 bytes of memory" (SU0152;
+  found 2026-12-07, Setup gets past that step on the board with the fix).
 - `esp/main/i2s.c` — the audio task's stack from `AUDIO_TASK_STACK_CAPS`;
   `i2s_set_volume()` (the codec handle is a file-level variable for it); the
   `AUDIO_DEBUG` blocks.
@@ -226,7 +230,19 @@ reads `tiny386.ini` from there (with a card, from the card if it has one, else f
   floppy: installer removed, `FDCONFIG.SYS`/`FDAUTO.BAT` from `dos/floppy/` (keep them
   CRLF), plus programs from the FreeDOS package repository (list in the script,
   checksums in `dos/floppy/packages.sha256`). It loads HIMEMX and CTMOUSE at boot; about
-  340 KB is free. It also loads the CD-ROM driver (UDVD2) and SHSUCDX: "CD-ROM". To change the floppy, edit the script or `dos/floppy/`, then run
+  340 KB is free. It also loads the CD-ROM driver (UDVD2) and SHSUCDX: "CD-ROM".
+  **The start screen** is `FDAUTO.BAT`'s: the drivers' lines are cleared, then an
+  ESPC386 banner and what a user needs (the menu key, the web page, what is on A:, the
+  benchmarks and games when C: has them, the CD drive's letter): 16 lines, so nothing
+  scrolls off; keep it that way. `ESPC.COM` (`dos/floppy/espc.asm`, built with nasm by
+  `build-floppy.sh`, in `\FREEDOS\BIN`) draws the banner (no arguments) and prints a
+  line of text with colours (`{0E}`: a text attribute in hex) and the CD drive's letter
+  (`{cd}`, asked of the CD-ROM driver). A bootable hard disk made on the board has the
+  same screen from `dmsys.c`'s `FDAUTO.BAT` (plain text when the floppy it was made from
+  has no `ESPC.COM`). The user's name for all of it is ESPC386, not tiny386. The Mac
+  build of the emulator shows the screen as text: `TINY386_DUMP_SECS=25
+  ./tiny386_headless <ini>` (colours not; checked 2026-12-07 with C: and a CD drive, and
+  with neither; seen on the board the same day, colours too). To change the floppy, edit the script or `dos/floppy/`, then run
   `build-floppy.sh`, `build-image.sh`, `flash.sh`. For one-off edits use mtools
   (`mcopy -i`).
 - `hd.img` (drive C:, 9.8 MiB, FAT12, about 258 KB free) is built by `dos/build-hd.sh`

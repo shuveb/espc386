@@ -11,14 +11,19 @@ SET OS_NAME=FreeDOS
 SET OS_VERSION=1.4
 alias reboot=fdapm warmboot
 alias halt=fdapm poweroff
-CTMOUSE.EXE
-SHSUCDX.COM /D:?ESPCD001 /~+ /Q+
-FDBANNER.COM
+CTMOUSE.EXE > NUL
+SHSUCDX.COM /D:?ESPCD001 /~+ /Q+ > NUL
+cls
 echo.
-echo FreeDOS 1.4 on tiny386 / Olimex ESP32-P4-PC, booted from flash.
+ESPC
 echo.
-echo Extras: EDIT, DZ (file manager), DEBUG, MOUSETST, PG, UNZIP, FLPYBIRD.
-echo CD-ROM: the drive letter is shown above; discs are changed in the menu
-echo (Ctrl+Alt+F12) or on the web page.
-echo Benchmarks on C: - run C:\DOSBENCH\DOSBENCH.BAT or C:\TOPBENCH\TOPBENCH.EXE
+ESPC  {0E}Ctrl+Alt+F12{07}  the menu: floppy, hard disk and CD images, settings, reset
+ESPC  {0E}Web page{07}      http://espc386.local, or the address the menu shows:
+ESPC                upload and manage images, look into them, the same settings
+echo.
+ESPC  {0B}A:{07}            EDIT, DZ (file manager), DEBUG, PG, UNZIP, MOUSETST, FLPYBIRD
+if exist C:\DOSBENCH\DOSBENCH.BAT ESPC  {0B}C:{07}            benchmarks  C:\DOSBENCH\DOSBENCH.BAT  C:\TOPBENCH\TOPBENCH.EXE
+if exist C:\GAMES\README.TXT ESPC                games       Keen, Prince of Persia, Lemmings, Dangerous Dave:
+if exist C:\GAMES\README.TXT ESPC                            TYPE C:\GAMES\README.TXT
+ESPC  {0B}{cd}{07}            CD-ROM: discs are put in from the menu or the web page
 echo.

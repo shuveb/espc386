@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build storage_root/freedos.img: the FreeDOS 1.4 boot floppy, minus the
 # installer, plus our FDCONFIG.SYS/FDAUTO.BAT and a few extra programs from the
-# FreeDOS 1.4 package repository (the CD-ROM driver UDVD2 and SHSUCDX among them).  Needs mtools, curl and unzip.
+# FreeDOS 1.4 package repository (the CD-ROM driver UDVD2 and SHSUCDX among them), and
+# ESPC.COM (floppy/espc.asm: the start screen).  Needs mtools, curl, unzip and nasm.
 # The archives are kept in downloads/ and checked against floppy/packages.sha256.
 set -e
 cd "$(dirname "$0")"
@@ -50,6 +51,9 @@ mdel -i "$F" ::setup.bat ::fdauto.bat ::fdconfig.sys \
 mdeltree -i "$F" ::freedos/configs
 
 mcopy -i "$F" floppy/FDCONFIG.SYS floppy/FDAUTO.BAT ::
+# the start screen's banner and colours (floppy/espc.asm)
+nasm -f bin -o "$TMP/ESPC.COM" floppy/espc.asm
+mcopy -i "$F" "$TMP/ESPC.COM" ::freedos/bin/ESPC.COM
 
 for entry in $PACKAGES; do
     pkg=${entry%%:*}; files=${entry#*:}; name=$(basename "$pkg")
