@@ -56,7 +56,7 @@ what changed upstream with
 `git log d74b3a7..origin/master` and `git diff d74b3a7..origin/master -- esp/ seabios/`.
 
 Files the port adds (no upstream conflict expected): `esp/main/board_olimexp4pc.h`,
-`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/drivepanel.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/perfdbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
+`esp/main/lcd_hdmi_lt8912b.c`, `esp/main/hdmi_scale.c`/`.h`, `esp/main/drivepanel.c`/`.h`, `esp/main/settings.c`/`.h`, `esp/main/hostclock.c`/`.h`, `esp/main/wifi_none.c`, `esp/main/sysmon.c`, `esp/main/audiodbg.c`/`.h`, `esp/main/perfdbg.c`/`.h`, `esp/main/jit_mem.c`, `sljit/` (vendored), `esp/sdkconfig.olimexp4pc`, `esp/partitions_olimexp4pc.csv`,
 `esp/tiny386_olimexp4pc.ini`, `esp/components/esp_lcd_lt8912b/`; the disk manager:
 `esp/main/diskmgr.c`/`.h`, `overlay.c`, `imgfs.c`, `imgio.c`/`.h`, `mkfat16.c`, `dmsys.c`, `eth.c`, `web.c`,
 `dmconsole.c`, `esp/main/www/` (the built web page, embedded in the firmware) and
@@ -277,7 +277,7 @@ and `tiny386.ini` keep upstream's name; the default host name is `espc386`
   `dm move <from id> <to id>`, `dm format erase [exfat|fat32]` (an unreadable card
   only), `dm key ctrl+alt+f12 up down enter esc ...`
   (keys as from the USB keyboard), `dm type <text>\r`, `dm heap`, `dm set`,
-  `dm set <key> <value>`, `dm set defaults` (the settings).
+  `dm set <key> <value>`, `dm set defaults` (the settings), `dm time ...` (see "Clock").
 
 How it works, and what to keep in mind when changing it:
 
@@ -618,6 +618,50 @@ between text and graphics in a scaled view, the overlay over a mode smaller than
 its window (the `lcd_view_hold()` path), a view changed from the web while the
 overlay is open, a codec or NVS failure on the board (`settings-test.sh` only), no
 memory for the scaler.
+
+## Clock
+
+The emulated PC has no clock of its own: its CMOS clock gives the board's time whenever
+it is read (`misc.c`, `cmos_update_time()`, upstream), and the board has no battery, so
+its time starts at 1970 at every power-up. `esp/main/hostclock.c` (`USE_HOSTCLOCK` in
+the board header, needs `USE_ETH`) sets the board's clock; the emulator is not changed.
+
+- **Three sources**, the better one wins: network time (SNTP: the server the DHCP
+  server names, then `ntp` in `[esp]` of the ini, `pool.ntp.org` by default; `ntp = 0`
+  turns it off; asked at every address the board gets and once an hour), the web page
+  (`POST /api/time`, sent at every page load; the time is not taken once network time
+  has arrived), and the time last stored in NVS (namespace `clock`), which a power-up
+  starts from. A reset that is not a power-up keeps the time.
+- **The board's clock runs in local time** (no time zone is set in the C library): DOS
+  and Windows 9x expect local time in the CMOS clock, and FatFs dates files with it.
+  Network time is UTC, so `hostclock.c` keeps an offset (minutes east of UTC, stored):
+  the page sends the browser's with every load, also when network time rules, and
+  `dm time zone <minutes>` sets it. **Nothing knows of daylight saving**: the offset
+  is the last one told, so it follows a change only when the page is opened again.
+  A board that has never seen the page gives the PC UTC.
+- **DOS and Windows read the clock when they start**, and network time arrives a few
+  seconds after the PC has started (Ethernet starts after the BIOS is loaded: "Internal
+  RAM"), so the first boot after a power-up can still get the stored time: right on the
+  date unless the board was off for long, wrong by the time it was off. A PC reset
+  after that has the right time. Not done: holding the PC back until the time is there.
+- A date set in the guest (`DATE`, the Windows clock) does not last over a PC restart:
+  the CMOS clock is the board's, whatever is written to it (upstream).
+- `sntp_sync_time()` in `hostclock.c` replaces lwIP's weak one and runs in the TCP/IP
+  task, which has little stack: it logs nothing and writes no flash. Storing is handed
+  to the web server's task by a timer (`hostclock_changed()` in `web.c`; a socket call
+  from the TCP/IP task would wait for itself), so without the web server (`web = 0`)
+  network time is not stored. It is stored at every sync, once an hour: an NVS write
+  ("Blue flashes").
+- `GET /api/state` has `clock` (time, source, offset); the page's Settings tab shows
+  it. Console: `dm time`, `dm time 2026-12-07T07:15:00` (also over network time, until
+  that comes again), `dm time zone 330`. The overlay does not show the clock.
+- `sdkconfig.olimexp4pc`: `LWIP_DHCP_GET_NTP_SRV`, two SNTP servers, no start-up delay.
+
+**Not checked on the board (built 2026-12-07, not flashed: the board was busy):**
+everything: SNTP with and without a server from DHCP, the offset, the stored time after
+a power-up, what DOS and Windows 9x show, the `dm time` commands, the new checks in
+`webapi-test.sh`, late HDMI frames at the hourly store. Checked: the firmware builds,
+the page's tests against the mock (605 checks).
 
 ## Drive panel
 

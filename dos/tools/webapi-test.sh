@@ -101,7 +101,19 @@ sd=0; grep -q '"present":true' "$tmp/body" && sd=1
 cp "$tmp/body" "$tmp/state"
 t 200 GET /; t 200 GET /app.js; t 200 GET /app.css
 t 404 GET /nothing-here
+# the clock: the time is taken unless the board has network time, the offset always
+has '"clock":{"local":"[0-9T:-]*","source":"[a-z]*","utc_offset":-*[0-9]*}'
+was_offset=$(grep -o '"utc_offset":-*[0-9]*' "$tmp/body" | cut -d: -f2)
 t 200 POST /api/time -d '{"local":"'"$(date +%Y-%m-%dT%H:%M:%S)"'"}'
+t 200 POST /api/time -d '{"utc_offset":345}'
+t 200 GET /api/state; has '"utc_offset":345'; has '"source":"[bs][a-z]*"'
+t 200 POST /api/time -d '{"local":"'"$(date +%Y-%m-%dT%H:%M:%S)"'","utc_offset":'"${was_offset:-0}"'}'
+t 200 GET /api/state; has '"utc_offset":'"${was_offset:-0}"'[,}]'
+t 400 POST /api/time -d '{}'
+t 400 POST /api/time -d '{"local":"soon"}'
+t 400 POST /api/time -d '{"local":"1999-01-01T00:00:00"}'
+t 400 POST /api/time -d '{"utc_offset":900}'
+t 400 POST /api/time -d '{"utc_offset":"60"}'
 
 # settings: in force at once, stored, refused when the value is none of the
 # setting's (the picture is never stretched: there is no such size)
