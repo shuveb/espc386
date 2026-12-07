@@ -333,6 +333,17 @@ How it works, and what to keep in mind when changing it:
   the image with FatFs (`imgfs.c`, two slots) and lets go 5 s after the last use.
   An image being created keeps its claim until the last file is in (`IMGFS_OWNED`).
 - Only `*.IMG` names are images (`*.ISO` under `cdrom`): listed, uploaded, created, or named in a request.
+- **The time a drive's image takes is not on the PC's clock** (`imgio_fread()`/
+  `imgio_fwrite()` in `imgio.c`, the calls `ide.c` makes, with `emu_clock_skip()`): the
+  emulator stands still while the card reads or writes. With that time counted, a
+  write longer than a timer tick (55 ms) left the next tick waiting when the guest's
+  timer handler returned; SMARTDRV writes from that handler, so ticks nested until the
+  DOS extender of Windows 95 Setup had no interrupt stack left ("Standard Mode: Stack
+  Overflow" at the end of copying files, with stray 16-bit I/O on ports 0 and 1 in the
+  log; a known weakness of DOSX in emulators). Found 2026-12-07: one Setup run with
+  the fix copied all files and started Windows 95 from the disk. The PC's clock falls
+  behind by the disk time until the next boot. The floppy (`misc.c`, stdio) is not
+  covered.
 - **`off_t` is 32 bits** (a `long` in this toolchain), so stdio and the POSIX calls
   stop at 2 GB in a file and `stat()` gives a wrapped size. **Image files therefore
   go through FatFs directly** (`imgio.c`: 64-bit offsets, FatFs's `FSIZE_t` with exFAT
